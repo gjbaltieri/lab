@@ -397,3 +397,11 @@ Sem validação integral de OpenAPI, simulação de relógio em serviço ou inte
   - `docker info` falhou porque o daemon do Docker Desktop não estava em execução nesta máquina Windows (`//./pipe/dockerDesktopLinuxEngine` indisponível). Portanto, a subida real (`docker compose up`), o teste negativo de credencial cruzada no PostgreSQL em runtime e o smoke test de rede no Nginx/RabbitMQ precisam ser executados pelo revisor/ambiente com Docker ativo antes do aceite final.
 - Riscos e custo: orçamento R$ 0 mantido; apenas bibliotecas OSS locais e GitHub Actions gratuito.
 - Revisão necessária: revisão independente pelo **OpenAI Codex** (verificando código, isolamento, segurança, CI e executando `docker compose up` se o daemon estiver ativo) antes do aceite de Gustavo e início da `T-007`.
+
+- **Validação em runtime via Docker Compose (30/12/2026 — projeto descartável `gaplab-smoke`, `GATEWAY_PORT=18080` pois porta `8080` estava ocupada no host):**
+  - `docker compose -p gaplab-smoke -f infra/local/docker-compose.yml up -d`: **7/7 containers ativos** (`postgres`, `rabbitmq`, `study-api`, `knowledge-api`, `gateway` `healthy`; `knowledge-worker` logando `topology_ready`; `web` servindo).
+  - `GET /study/v1/health` (`200`), `GET /knowledge/v1/health` (`200`), `GET /` (`200`).
+  - **Bloqueio de ingresso (`T005-S1`):** `POST /study/v1/internal/...` e `POST /knowledge/v1/internal/...` retornaram **`403`** no Nginx.
+  - **Isolamento de bancos (`D-004`):** `psql -U study_user -d knowledge_db` e `psql -U knowledge_user -d study_db` falharam com `FATAL: permission denied for database` (`exit=2`); `pgvector` (`vector`) confirmado em `knowledge_db`.
+  - **Fluxo real de sessão/CSRF/persistência:** `startDemo` sem `Origin` (`403`), com `Origin` (`201`), `getSession` (`200`), `endSession` (`204` + `Set-Cookie: gaplab_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`), reuso (`401`), `register` (`201`), `createCollection` (`201`), `restart study-api` sem `-v` seguido de `login` (`200`) e `listCollections` (`200`) preservando a coleção criada.
+  - Limpeza final concluída com `docker compose -p gaplab-smoke down -v`.
