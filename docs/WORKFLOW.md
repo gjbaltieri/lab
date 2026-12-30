@@ -17,11 +17,11 @@ Gemini/Antigravity e Codex reconhecem `AGENTS.md` conforme suas documentações.
 
 1. Gustavo seleciona um ID em `TASKS.md` e delimita a tarefa.
 2. Agente autor lê a documentação, verifica Git, informa plano e riscos; para tarefas com decisão pendente, para antes da mudança.
-3. Em trabalho autorizado, cria branch/worktree isolado. Exemplo: `gemini/t-001-review` ou `codex/t-007-ingestion`. Não executar operações de escrita em branches de terceiros.
-4. Autor realiza apenas a tarefa, verifica critérios, registra evidências em handoff e entrega o diff/commit.
+3. Em trabalho autorizado, ambas as equipes (Antigravity e Codex) devem trabalhar em branches separadas/isoladas (ou worktrees). Exemplo: `gemini/t-001-review` ou `codex/t-007-ingestion`. Não executar operações de escrita em branches de terceiros nem trabalhar diretamente em `main`.
+4. Autor realiza apenas a tarefa, verifica critérios, registra evidências em handoff, realiza o commit e faz `push` da sua branch de entrega (`git push -u origin <branch>`, sem force push).
 5. Outro agente revisa o mesmo commit/diff, preferencialmente sem modificar arquivos. Verifica requisitos, contratos, segurança, testes e custo; registra achados com severidade e evidência.
-6. Autor corrige achados aceitos em sua branch. Revisor confirma as correções.
-7. Gustavo aprova merge. O coordenador consolida estado, decisões e changelog; próximos agentes sincronizam antes de trabalhar.
+6. Autor corrige achados aceitos em sua branch e realiza novo `push` (sem force push). Revisor confirma as correções.
+7. O merge na `main` exige solicitação prévia e aprovação humana explícita de Gustavo. Após aprovação, o coordenador realiza o merge, consolida estado, decisões e changelog, e faz o `push` da `main`; próximos agentes sincronizam antes de trabalhar.
 
 Pode haver paralelismo em tarefas independentes, com branches/worktrees diferentes e contratos estáveis. Não usar duas ferramentas editando o mesmo diretório de trabalho ao mesmo tempo. Inicialmente, use execução sequencial para aprender o fluxo.
 
