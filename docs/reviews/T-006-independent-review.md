@@ -1,5 +1,38 @@
 # T-006 — Revisão independente da fundação local
 
+## Reconferência final de 354049d — 30/12/2026
+
+**Pedir ajustes antes do merge.** Comparei [354049d](https://github.com/gjbaltieri/lab/commit/354049ddc12f2ce96aeabae19eb3dd658b7986fc) com `964b975` e os critérios da revisão `72bfec1`. O bloqueante anterior de persistência foi corrigido. A nova etapa de integração falha ao preparar o teste.
+
+### Bloqueante — preparação do banco na CI (R3)
+
+Em `.github/workflows/ci.yml:142`, o job `integration-compose` envia `DROP DATABASE IF EXISTS study_upgrade_test; CREATE DATABASE study_upgrade_test;` em um só argumento `psql -c`. Reproduzi no PostgreSQL 16 descartável, sem rede ou volumes do projeto. O servidor trata o lote como uma transação e devolve `ERROR: DROP DATABASE cannot run inside a transaction block` (saída 1). O job para antes da migração, da espera pelo worker e das verificações do RabbitMQ.
+
+**Correção testada em isolamento.** Manter a conexão ao banco postgres e separar as instruções em dois argumentos na mesma chamada.
+
+```sh
+psql -U gaplab_admin -d postgres -v ON_ERROR_STOP=1 \
+  -c "DROP DATABASE IF EXISTS study_upgrade_test;" \
+  -c "CREATE DATABASE study_upgrade_test;"
+```
+
+No mesmo contêiner descartável, a preparação com dois argumentos funcionou. Em esquema vazio, apliquei 001 e 002 e inseri uma sessão PRIVATE. Em esquema separado, carreguei a versão anterior com usuário, coleção privada e sessões AUTH e DEMO. Após a atualização, a consulta com junção entre sessões, usuários e coleções retornou a coleção anterior tanto para a sessão convertida quanto para uma nova sessão PRIVATE do mesmo usuário. A terceira sessão continuou DEMO. Para aceite, repetir o job completo no commit corrigido e comprovar que chega até as verificações do broker e termina com sucesso.
+
+### Retorno sobre os achados anteriores
+
+- **Migração de Study — corrigida.** Apliquei o SQL original de `40ade2a`, inseri sessões sintéticas AUTH e DEMO e executei 001 e 002 de `354049d`, cada arquivo em uma transação. Confirmei AUTH → PRIVATE, DEMO preservada e `sessions_mode_check` restrita a DEMO/PRIVATE. Em `services/study/src/server.ts`, o executor usa bloqueio consultivo e registra cada arquivo na transação da migração. Os reinícios, login e recuperação da coleção anterior foram relatados pelo autor no handoff. Minha reprodução cobriu o SQL.
+- **R1 — causa corrigida.** A API aplica a migração no ciclo de inicialização, sob bloqueio em `services/knowledge/src/db.py`. O worker importa o módulo de persistência e só consulta a prontidão. Os testes confirmam ausência de migração no worker e falha explícita da API se a migração falhar. A recuperação automática da API com banco atrasado não foi demonstrada.
+- **R2 — correção transacional confirmada por inspeção, cobertura parcial.** Em `services/study/src/store.ts`, a interação e a renovação usam a mesma transação, com verificação de validade e revogação. O teste em `services/study/tests/study.test.ts:310–341` acessa diretamente Study em memória, extrai apenas o par nome/valor e reenvia manualmente o cookie de t0 em t+25h. Isso ignora o Max-Age de 24h e comprova apenas a validade no servidor. Validar com cliente que respeite a expiração e receba a renovação pelo fluxo público de Knowledge quando disponível. Permanecem sem teste a falha entre gravações e a duplicação concorrente no PostgreSQL.
+- **R3 — parcial.** O workflow agora aguarda `topology_ready` e compara cinco ligações e duas DLQs. Além do bloqueante acima, a listagem não comprova a entrega de uma mensagem rejeitada à DLQ correta. Para T005-I6, seguem pendentes o teste de roteamento real e a comparação de respostas HTTP com o OpenAPI, inclusive a documentação de cadastro e login.
+
+### Verificação independente
+
+Três subagentes nativos revisaram o commit em paralelo, em modo somente leitura. QA (`/root/upgrade`) conferiu a migração e os cenários de instalação e atualização. DevOps (`/root/opsfinal`) avaliou a inicialização e a CI. Ambos identificaram o erro na preparação do banco. Backend (`/root/sessions`) verificou a transação e a limitação do teste de cookie. O Codex executou os testes locais e reproduziu o bloqueante.
+
+O [handoff do autor em 354049d](https://github.com/gjbaltieri/lab/blob/354049d/docs/HANDOFF.md#L453-L455) registra sete contêineres ativos na instalação limpa, duas migrações, quatro tabelas de Knowledge e prontidão do worker. No navegador, o autor abriu e encerrou a demo. Esse cenário não exercitou a expiração. Na atualização com dois reinícios, o autor registrou login e listagem da coleção anterior com HTTP 200 e cadastro com 201. A CI proposta usa uma adaptação do SQL atual e executa a migração 002 diretamente, sem testar o executor de migrações da aplicação.
+
+Passaram `./contracts/Test-Contracts.ps1`, `npm.cmd --prefix services/study run typecheck`, `node --test services/study/tests/study.test.ts` (8/8), `python -B -m unittest discover -s tests` no ambiente virtual de Knowledge (9/9, aviso de depreciação do Starlette) e `git diff --check` contra `964b975` e `d0385ac`. Não executei a CI remota, o Compose completo ou o navegador. Nenhuma alteração na implementação.
+
 ## Reconferência de 964b975 — 30/12/2026
 
 **Pedir ajustes antes do aceite.** Comparei [964b975](https://github.com/gjbaltieri/lab/commit/964b975d100fc245d63e2c6200c0cfbe0cbcec3f) com o pai `40ade2a`. A instalação nova e a atualização com dados existentes têm resultados diferentes.

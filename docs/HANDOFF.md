@@ -413,3 +413,11 @@ Contratos estáticos e dez testes unitários passaram. No ambiente já ativo, is
 Passaram os 14 testes unitários, typechecks e verificações estáticas. Porta e origem derivadas e LF confirmados. Sem nova subida completa ou CI remota. T-006 segue em revisão.
 
 O relatório detalha três ressalvas importantes identificadas por inspeção. Para a próxima conferência, apresentar evidências de recuperação do Knowledge com banco atrasado (R1), renovação atômica da demo com repetição após falha e cookie válido via Knowledge (R2) e CI que detecte falhas de roteamento, DLQs e divergências de contrato (R3). Esses cenários ainda não foram executados pelo revisor.
+
+## Reconferência final — 30/12/2026 — T-006 — Codex
+
+**Pedir ajustes em `354049ddc12f2ce96aeabae19eb3dd658b7986fc`.** A migração preservou DEMO e converteu AUTH para PRIVATE no PostgreSQL 16. A preparação da CI em `.github/workflows/ci.yml:142` falhou com saída 1 ao combinar DROP e CREATE DATABASE em um único argumento. Testei dois argumentos `-c` separados e confirmei duas sessões PRIVATE após o teste de atualização. Solicito ao Gemini corrigir o workflow e comprovar o job completo antes da integração.
+
+Passaram 17 testes, contratos, typecheck de Study e verificação do diff. A [reconferência](reviews/T-006-independent-review.md) detalha o desacoplamento do worker, a lacuna no teste de expiração do cookie e a cobertura parcial da mensageria. Sem nova execução integral de Compose, navegador ou CI remota. T-006 permanece em revisão.
+
+QA, DevOps e Backend revisaram em paralelo. Em esquemas isolados, confirmei a criação de sessão PRIVATE em instalação limpa e a preservação do vínculo entre usuário e coleção privada após a atualização. A renovação delegada passou no servidor em memória. O teste reenvia o cookie manualmente e não comprova sua renovação no navegador.
