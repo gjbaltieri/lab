@@ -63,6 +63,7 @@ jobs:
         run: |
           npm ci
           npm run typecheck
+          npm test
           npm run build
 
   integration-compose:
@@ -103,7 +104,7 @@ jobs:
           done
       - name: Verificar tabelas e extensão vector em knowledge_db
         run: |
-          for tbl in materials material_versions chunks outbox_events; do
+          for tbl in materials material_versions chunks outbox_events consumed_events; do
             exists=$(docker compose -p gaplab-ci -f infra/local/docker-compose.yml exec -T postgres \
               psql -U gaplab_admin -d knowledge_db -Atc "SELECT to_regclass('public.${tbl}') IS NOT NULL;")
             if [ "$exists" != "t" ]; then
@@ -220,6 +221,15 @@ jobs:
             fi
           done
           echo "DLQs e bindings do RabbitMQ verificados com sucesso"
+      - name: Exercitar processamento, recuperação, autorização e expurgo
+        run: |
+          docker compose -p gaplab-ci -f infra/local/docker-compose.yml exec -T knowledge-worker python - < tests/e2e/recovery.py
+          docker compose -p gaplab-ci -f infra/local/docker-compose.yml exec -T knowledge-api python - < tests/e2e/materials.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Exercitar a jornada de materiais no Chrome
+        run: node tests/e2e/browser.mjs
       - name: Derrubar stack Compose
         if: always()
         run: docker compose -p gaplab-ci -f infra/local/docker-compose.yml down -v

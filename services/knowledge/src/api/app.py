@@ -9,6 +9,7 @@ import pika
 from fastapi import FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from src.api.routes import mount_materials, unavailable
 
 from src.db import (
     InMemoryKnowledgeStore,
@@ -75,9 +76,25 @@ def authorize_collection_via_study(
             },
         ) from exc
 
+    if resp.status_code == 429 or resp.status_code >= 500:
+        exc = unavailable()
+        if resp.status_code == 429:
+            exc = HTTPException(429, detail={
+                "code": "QUOTA_EXCEEDED", "message": "Aguarde antes de tentar novamente.",
+                "correlationId": str(uuid.uuid4()), "retryable": True,
+            })
+        if resp.headers.get("Retry-After"):
+            exc.headers = {"Retry-After": resp.headers["Retry-After"]}
+        raise exc
+    try:
+        payload = resp.json()
+    except ValueError:
+        raise unavailable() from None
     if resp.status_code == 200:
-        return resp.json()
-    raise HTTPException(status_code=resp.status_code, detail=resp.json())
+        return payload
+    if resp.status_code in (400, 401, 403, 404) and isinstance(payload, dict):
+        raise HTTPException(status_code=resp.status_code, detail=payload)
+    raise unavailable()
 
 
 def create_knowledge_app(
@@ -106,6 +123,16 @@ def create_knowledge_app(
         yield
 
     app = FastAPI(title="GapLab Knowledge API", version="1.0.0", lifespan=lifespan)
+    study_url = os.environ.get("STUDY_INTERNAL_URL", "http://study-api:3001/study/v1")
+
+    def authorize(session, collection_id, action, activity, interaction_id):
+        if not token or not study_url:
+            raise unavailable()
+        return authorize_collection_via_study(
+            study_url, token, session, collection_id, action, activity, interaction_id,
+        )
+
+    mount_materials(app, getattr(resolved_store, "database_url", ""), authorize)
 
     @app.get("/knowledge/v1/health")
     def health(request: Request) -> JSONResponse:

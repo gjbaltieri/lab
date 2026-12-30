@@ -6,8 +6,8 @@ import psycopg
 
 SourceStatus = Literal["READY", "PENDING", "PROCESSING", "FAILED", "DELETING", "DELETED"]
 
-MIGRATION_FILE = Path(__file__).resolve().parents[1] / "migrations" / "001_init.sql"
-REQUIRED_TABLES = ["materials", "material_versions", "chunks", "outbox_events"]
+MIGRATIONS = Path(__file__).resolve().parents[1] / "migrations"
+REQUIRED_TABLES = ["materials", "material_versions", "chunks", "outbox_events", "consumed_events"]
 MIGRATIONS_LOCK_ID = 748291
 
 
@@ -47,7 +47,7 @@ class InMemoryKnowledgeStore:
             ):
                 if rec.material_status in ("DELETING", "DELETED") or rec.version_status in ("DELETING", "DELETED"):
                     return "NOT_FOUND"
-                if rec.material_status == "READY" and rec.version_status == "READY":
+                if rec.version_status == "READY":
                     return "READY"
                 return "NOT_READY"
         return "NOT_FOUND"
@@ -58,15 +58,18 @@ class PgKnowledgeStore:
         self.database_url = database_url
 
     def apply_migrations(self) -> None:
-        sql = MIGRATION_FILE.read_text(encoding="utf-8")
-        with psycopg.connect(self.database_url, autocommit=True) as conn:
+        with psycopg.connect(self.database_url) as conn:
             with conn.cursor() as cur:
-                cur.execute(f"SELECT pg_advisory_lock({MIGRATIONS_LOCK_ID})")
-                try:
-                    with conn.transaction():
-                        cur.execute(sql)
-                finally:
-                    cur.execute(f"SELECT pg_advisory_unlock({MIGRATIONS_LOCK_ID})")
+                cur.execute("SELECT pg_advisory_xact_lock(%s)", (MIGRATIONS_LOCK_ID,))
+                cur.execute("""CREATE TABLE IF NOT EXISTS schema_migrations (
+                    id text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now()
+                )""")
+                # O SQL 001 é idempotente também em volumes criados antes do controle.
+                for path in sorted(MIGRATIONS.glob("*.sql")):
+                    cur.execute("SELECT 1 FROM schema_migrations WHERE id=%s", (path.name,))
+                    if cur.fetchone() is None:
+                        cur.execute(path.read_text(encoding="utf-8"))
+                        cur.execute("INSERT INTO schema_migrations(id) VALUES (%s)", (path.name,))
 
     def check_health(self) -> bool:
         with psycopg.connect(self.database_url) as conn:
@@ -115,6 +118,6 @@ class PgKnowledgeStore:
                 mat_status, ver_status = row[0], row[1]
                 if mat_status in ("DELETING", "DELETED") or ver_status in ("DELETING", "DELETED"):
                     return "NOT_FOUND"
-                if mat_status == "READY" and ver_status == "READY":
+                if ver_status == "READY":
                     return "READY"
                 return "NOT_READY"

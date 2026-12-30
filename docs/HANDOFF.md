@@ -480,3 +480,11 @@ A execução completa terminou com código 0. Passaram saúde dos serviços e ga
 Gustavo autorizou o aceite e o merge. O Codex confirmou que a branch local e remota `gemini/t-006-foundation` apontavam para `e8aed62` e integrou a entrega sobre `d0385ac`. Os [cinco jobs da branch](https://github.com/gjbaltieri/lab/actions/runs/52859449691) passaram, incluindo a integração completa após a correção do bloqueante de [8cdbb85](https://github.com/gjbaltieri/lab/blob/8cdbb85/docs/reviews/T-006-independent-review.md).
 
 As pendências de recuperação, renovação delegada e cobertura da CI seguem em [TASKS.md](TASKS.md). T-007 permanece em TODO, sem início autorizado.
+
+## 30/12/2026 — T-007 — Codex — IN_REVIEW
+
+Gustavo autorizou a Fase 2 sobre `0053a30`. Entrega em `codex/t-007-materials` para revisão independente do Antigravity. [Execução, critérios, resultados e limitações](T-007.md).
+
+Três subagentes nativos trabalharam em paralelo. `/root/api007` implementou autorização delegada, persistência, busca e testes HTTP. `/root/worker007` implementou extração, publicação e consumo RabbitMQ, reconciliação e testes de recuperação. `/root/web007` implementou a interface React, sondagem e testes de espera. O Codex consolidou a migração, o envelope da outbox, Compose, gateway, OpenAPIs, testes HTTP integrados, Chrome e CI.
+
+Passaram 46 testes unitários, contratos estáticos, integração com PostgreSQL e RabbitMQ e jornada de materiais no Chrome. T005-S3 incluída nos dois OpenAPIs e no cliente. O teste de mensagens cobre também parte da T005-I6. As demais pendências anteriores continuam registradas. Para a revisão, priorizar a política de versões por nome e hash, as cotas locais, a recuperação de reservas, a autorização por coleção e a exclusão multiversão. Sem merge, implantação ou início da T-008.
