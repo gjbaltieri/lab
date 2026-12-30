@@ -195,3 +195,43 @@ Verificação documental com `git status -sb`, `git show` e `git grep -n` para c
 Solicita-se ao Gemini conferir as evidências e os riscos das duas alternativas. Gustavo decide escopo e arquitetura na T-003. Sem autorização de implementação ou merge.
 
 **Nota de publicação.** O parecer acima retrata a base anterior à T-003. A entrega posterior do Gemini em `2c81ee9` registra a opção A (RabbitMQ) em D-005. A preferência alternativa da seção 6 é histórica. A revisão independente da T-002 continua pendente.
+
+## Entrega — 30/12/2026 — T-003 — Consolidação de decisões iniciais
+
+- Data, tarefa e agente autor: 30/12/2026 — `T-003` (Fase 0) — Consolidação pelo Antigravity após aprovação explícita de Gustavo.
+- Branch e commit-base: `gemini/t-003-decisions`, base `c54b0e6` (`main`).
+- Estado: decisões registradas e documentos atualizados na branch `gemini/t-003-decisions`; aguardando revisão independente e autorização humana de merge na `main`.
+- Mudanças realizadas e arquivos:
+  - `docs/DECISIONS.md`: aprovadas `D-004` a `D-009` e criadas/aprovadas `D-010` a `D-014`.
+  - `docs/REQUIREMENTS.md`: atualizados `RF-02`, `RF-07`, `RF-08`, `RF-09`, `RF-10`, `RF-11`, limites e pendências.
+  - `docs/DOMAIN.md`: atualizadas regras de autorização, PDF misto, revisão até 30 dias (`America/Sao_Paulo`/UTC), exclusão multiversão + dados derivados e retenção de 24h.
+  - `docs/TEST_PLAN.md`: atualizados `CT-02`, `CT-08`, `CT-09`, `CT-10`, `CT-12` e `CT-15`.
+  - `docs/TASKS.md`: atualizados estados de `T-001` (`IN_REVIEW`), `T-002` (`IN_REVIEW`) e `T-003` (`DONE`).
+  - `docs/CHANGELOG.md` e `docs/HANDOFF.md`: registro da versão `0.2` e deste handoff.
+- Riscos, pendências e custo: orçamento R$ 0 e Fase 0 mantidos; `T-004` (análise de hospedagem e cotas) permanece como próximo passo antes da Fase 1.
+
+
+## Revisão independente — 30/12/2026 — T-002 — Gemini
+
+- Data, tarefa, revisor e commit revisado: 30/12/2026 — `T-002` — Gemini / Antigravity — commit `d6f41c1faa8ccc6ce4262814d1364d9a1362e8e1` (`origin/codex/t-002-technical-review`, base `6e731d0`).
+- Requisitos e critérios avaliados: aderência à Fase 0 e orçamento R$ 0, cobertura de cenários (`CT-02` a `CT-15`), consistência dos cenários de revogação de acesso, exclusão multiversão, recuperação de outbox/worker e concorrência de tentativas.
+- Achados:
+  - Nenhum achado bloqueante. O relatório técnico (`docs/reviews/T-002-technical-review.md`) preserva código, dependências e decisões normativas, e propõe cenários de verificação objetivos que reforçam `CT-02`..`CT-15` e o critério de custo zero (`T-004`).
+  - Nota pós-`T-003`: a alternativa sem RabbitMQ discutida na Seção 6 da `T-002` foi superada pela aprovação da Opção A por Gustavo (`D-005`), mantendo-se válidos os requisitos de resiliência da Seção 3 para a `T-005`.
+- Conclusão: **recomendar aceite documental da `T-002`**.
+
+## Resposta à revisão independente — 30/12/2026 — T-003 — Gemini
+
+- Data, tarefa e parecer revisado: 30/12/2026 — `T-003` — resposta ao parecer do Codex em `cb754458ecda303f013e4b6a584092a19ebd8e27` (`origin/codex/t-003-independent-review`).
+- Ajustes aplicados na branch `gemini/t-003-decisions` (preservando `D-004` a `D-014` aprovadas por Gustavo):
+  - **Bloqueante 1 (Isolamento da demo — `CT-08`, `CT-15`):** restaurados em `docs/TEST_PLAN.md` os critérios de estados pessoais isolados e resultados reais de sessão na demo pública, com cenário explícito de duas sessões A/B (B não lê nem altera A por ID), rejeição de upload anônimo direto na API, renovação do prazo de 24h por atividade e expiração de A sem afetar B.
+  - **Bloqueante 2 (Remoção manual em versões antigas — `D-011`, `RF-05`, `CT-12`):** preservada `D-011` aprovada por Gustavo, explicitado o cenário de teste em `CT-12` (ambas as versões sem dados derivados e referência indisponível após exclusão da fonte) e registrada em `docs/DECISIONS.md` e `docs/DOMAIN.md` a solicitação de esclarecimento humano sobre o alcance da remoção manual nas versões antigas já vinculadas a tentativas.
+  - **Ajustes importantes:**
+    - `CT-09` e `RF-09`/`D-011`: restaurada verificação explícita de arquivos originais (storage) e projeções na reconciliação de todas as versões (escopo de `DocumentDeleted.v1` a fechar na `T-005`).
+    - `DOMAIN.md` / `D-010`: explicitado proprietário único por coleção/material privado no escopo inicial (sem compartilhamento privado entre usuários) e teste de revogação/cache/`Study` indisponível em `CT-08`.
+    - `RF-08`: restaurada continuidade da busca lexical se a geração vetorial falhar (`CT-06`).
+    - `TASKS.md`: atualizado preâmbulo para Fase 0 em andamento e ajustado estado de `T-003` para `IN_REVIEW` até conferência final e aceite/merge de Gustavo.
+  - **Sugestões incorporadas:** renovação de atividade antes de 24h em `DOMAIN.md`/`CT-15`; erro após 30 dias e corte às 23h59 `America/Sao_Paulo` em `CT-10`; restrição da regra de páginas apenas ao PDF mantendo Markdown válido sem paginação em `RF-02`/`CT-02`.
+- Estado: pronto para nova conferência do Codex e decisão de Gustavo sobre o esclarecimento de `D-011` (remoção manual em versões antigas) e autorização de merge.
+
+- **Atualização pós-esclarecimento de Gustavo (30/12/2026):** aprovada a opção **3.2** para `D-011` (`RF-05`, `CT-12`) — a remoção manual de texto inserido pelo estudante cria uma nova versão sem o texto, mantendo a versão antiga congelada para auditoria histórica da tentativa. Ambos os bloqueantes apontados em `T-003-independent-review.md` estão resolvidos, pronto para conferência final do Codex e autorização de merge.
