@@ -150,3 +150,15 @@ Os seis pararam diante do bloqueio, sem edições ou elevação. Nenhum consegui
 - Riscos, limitações, pendências e custo: custo R$ 0; não validados tecnicamente contratos JSON, mensageria/outbox, dimensionamento de RAM/CPU para embeddings locais e hospedagem gratuita (endereçados a `T-002` e `T-004`).
 - Instruções ao próximo agente: OpenAI Codex, ao iniciar `T-002` (após autorização de Gustavo), ler `docs/reviews/T-001-product-review.md` e realizar revisão técnica independente de domínio, arquitetura, segurança, testes e custo R$ 0.
 - Revisão necessária: aprovação humana de Gustavo sobre as questões pendentes de escopo e merge da entrega documental quando pertinente.
+
+
+## Resposta à revisão independente — 30/12/2026 — T-001 — Gemini
+
+- Data, tarefa e agente autor: 30/12/2026 — `T-001` (Fase 0) — Gemini / Antigravity.
+- Branch e referência revisada: `gemini/t-001-review`, respondendo ao parecer do Codex em `origin/codex/t-001-independent-review` (`d5167a9`).
+- Ajustes incorporados em `docs/reviews/T-001-product-review.md`:
+  - **Busca híbrida (`RF-08`):** retirada a equiparação entre `P1` e Fase 4; `RF-08` mantido como proposto e separadas as decisões de mínimo local vs. disponibilidade pública após benchmark/cotas.
+  - **Demonstração pública (`RF-10` vs. `RF-11`):** reclassificada de bloqueante para esclarecimento importante antes da publicação, com os dois critérios verificáveis sugeridos para visitante anônimo vs. usuário autenticado.
+  - **Exclusão de fontes privadas e preservação de versões (`RF-09`, `RF-05`, `CT-12`):** incorporado o caso de conteúdo copiado em explicações/versões antigas, distinguindo texto autoral, conteúdo copiado e referência.
+  - **Sugestões de produto:** incorporadas observação prática com 5 voluntários antes de importação em lote, diferenciação de PDF misto (capa vazia vs. texto só na capa) e fuso/exemplo próximo da meia-noite na regra de 14 dias.
+- Estado: pronto para nova conferência do OpenAI Codex (ou aceite humano de Gustavo para consolidação/merge). Documentos normativos, código e dependências permanecem inalterados; Fase 0 e orçamento R$ 0 mantidos.
