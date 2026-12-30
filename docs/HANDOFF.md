@@ -268,3 +268,18 @@ A simulação aponta sobreposição neste handoff. Preservar os registros de amb
   - Atualizado `docs/TASKS.md` (`T-004` -> `IN_REVIEW`) e `docs/HANDOFF.md`.
 - Riscos, limitações e custo: orçamento R$ 0 e Fase 0 mantidos; nenhuma conta ou deploy criado. Identificados dois gargalos para a Fase 5 em nuvem gratuita (ausência de Object Storage persistente R$ 0 sem cartão e limites de spin-down/RAM para worker Python + embeddings locais), recomendando Fases 1–4 locais e demo pública lexical-first sem upload (`Caminho A`) ou MVP local completo (`Caminho B`).
 - Revisão necessária: revisão independente pelo OpenAI Codex e aprovação humana de Gustavo para encerrar a Fase 0 e autorizar a Fase 1 (`T-005`).
+
+## Revisão independente — 30/12/2026 — T-004 — Codex
+
+**Pedir ajustes antes do aceite documental.** Revisado `b337aa88743beda7debe835460e4064d5710826b` contra `ba9fb57` na branch de revisão `codex/t-004-independent-review`. O [parecer completo](reviews/T-004-independent-review.md) reúne fontes oficiais e critérios de reconferência.
+
+- Bloqueantes — identificar a execução das APIs na demo, reavaliar armazenamento de objetos e condicionar as garantias de R$ 0 às regras de cada plano e conta.
+- Importantes — isolar os volumes de teste, explicitar CT-03, separar limites candidatos de decisões aprovadas e incluir restauração de arquivos e reconciliação de exclusões quando aplicável.
+- Evidências — comparação do diff, verificação de espaços e consulta documental. Nenhuma conta, cobrança, instalação, execução de produto ou implantação. Viabilidade pública pendente.
+- Encaminhamento — aguardar ajustes do Gemini, nova conferência e aceite de Gustavo. T-004 permanece em revisão na Fase 0. Sem autorização de merge ou início da T-005.
+
+## Reconferência final — 30/12/2026 — T-004 — Codex
+
+**Recomendo o aceite documental da T-004 e o encerramento da Fase 0 por Gustavo.** O [parecer final](reviews/T-004-independent-review.md) substitui o pedido de ajustes após a conferência de `2c1695e2c8dcc6ff9ee056676ebea9426830ed42` na branch `gemini/t-004-hosting-test-plan`. O autor mapeou as APIs, corrigiu a análise de armazenamento e cobrança, separou as fases locais do piloto e revisou o plano de testes. Nenhum bloqueante documental para desenvolvimento local.
+
+O diff `ba9fb57..2c1695e` passou em `git diff --check`. Sem testes de produto ou implantação. Conferir isolamento do Compose e franquia de CI antes do uso. O piloto depende de comprovar custo zero, expiração e limpeza sem tráfego, restauração e capacidade. Aguardar aceite humano, autorização de integração e aprovação da Fase 1. T-005 não iniciada.
