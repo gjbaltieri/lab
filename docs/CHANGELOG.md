@@ -16,11 +16,11 @@
 - Registrada a inclusão da equipe de agentes (`agents/` e `.agents/skills/gaplab-agent-team/`) no commit inicial da documentação.
 - Projeto mantido integralmente na Fase 0 (planejamento, orçamento R$ 0, sem instalação de dependências ou código de aplicação).
 
-## 2026-12-30 — SETUP-CODEX — Equipe do Codex
+## 0.1.2 — 2026-12-30 — configuração estática da equipe no Codex (SETUP-CODEX)
 
-- Configurados seis subagentes locais em `.codex/agents/` com sandbox somente leitura e instruções vinculadas aos perfis compartilhados em `agents/`.
-- O CLI reconheceu os seis tipos e executou o DevOps. A leitura pelo shell ficou bloqueada. Revisão estática independente e detalhes em `docs/HANDOFF.md`.
-- Gustavo aprovou a configuração estática. Na segunda rodada, os seis subagentes foram acionados e finalizaram. O provisionamento do shell bloqueou todas as leituras. Homologação operacional e teste de isolamento de escrita pendentes.
+- Adicionados seis perfis nativos do Codex em `.codex/agents/gaplab-*.toml` com `sandbox_mode = "read-only"`, vinculados aos perfis compartilhados em `agents/*.md` (`AGENTS.md` e Fase 0 / orçamento R$ 0 preservados).
+- Realizada revisão independente pelo Antigravity (Tech Lead, QA Engineer e DevOps Engineer) e consolidado o aceite da configuração estática na `main`.
+- **Pendência operacional registrada:** homologação em runtime (`codex exec` no Windows) e teste de isolamento `read-only` permanecem pendentes devido a bloqueio externo de provisionamento (`app runtime provisioning service is unavailable`).
 
 ## Próximas versões
 

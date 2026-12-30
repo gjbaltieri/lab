@@ -63,9 +63,21 @@ Este arquivo é um registro compartilhado de entregas relevantes, não uma conve
 
 ## Entrega — 30/12/2026 — SETUP-CODEX
 
-Codex preparou a equipe na branch `codex/setup-agent-team`, base `0f01f73789e1dd082f544718568468eef382f353`. Alterações locais sem commit, aguardando aceite de Gustavo. Identificador administrativo fora do backlog. Fase 0, D-001 (R$ 0), T-001 e T-002 em TODO. Nenhuma mudança de arquitetura, infraestrutura ou configuração do Antigravity.
+- Data, tarefa e agente autor: 30/12/2026 — `SETUP-CODEX` (fora do backlog `T-001`..`T-010`) — OpenAI Codex.
+- Branch, commit-base e commit de entrega: `codex/setup-agent-team`, base `0f01f73789e1dd082f544718568468eef382f353`, commit da configuração estática `5c0e7dc6b3edbd20b46124c123282dc22cfb1cf1`.
+- Estado: configuração estática aprovada e autorizada para merge em `main` por Gustavo; homologação operacional pendente.
+- Objetivo e requisitos relacionados: configurar os seis agentes nativos do Codex vinculados aos perfis compartilhados em `agents/*.md`, mantendo Fase 0, orçamento R$ 0 (`D-001`), `T-001` e `T-002` em `TODO` e sem alterações no Antigravity (`.agents/`) ou arquitetura/infraestrutura.
+- Mudanças realizadas e arquivos:
+  - `.codex/agents/gaplab-tech-lead.toml`
+  - `.codex/agents/gaplab-software-architect.toml`
+  - `.codex/agents/gaplab-backend-engineer.toml`
+  - `.codex/agents/gaplab-frontend-engineer.toml`
+  - `.codex/agents/gaplab-qa-engineer.toml`
+  - `.codex/agents/gaplab-devops-engineer.toml`
+  - `docs/HANDOFF.md`
+  - `docs/CHANGELOG.md`
 
-Os seis arquivos `.codex/agents/gaplab-*.toml` definem tipos nativos de projeto. Cada um solicita a leitura do perfil correspondente em `agents/`, fonte das responsabilidades. Os Markdown isolados não executam agentes. A configuração limita os seis a leitura local. O coordenador registra os resultados. Apenas este handoff e o changelog foram editados além dos TOMLs.
+Os seis arquivos `.codex/agents/gaplab-*.toml` definem tipos nativos de projeto com `sandbox_mode = "read-only"` e instruem a leitura de `AGENTS.md` e do perfil correspondente em `agents/`. Os Markdown isolados não executam agentes.
 
 ### Verificação e limites
 
@@ -73,9 +85,9 @@ Os seis arquivos `.codex/agents/gaplab-*.toml` definem tipos nativos de projeto.
 - Em nova sessão, `codex exec --ephemeral --sandbox read-only --json` (CLI 0.180.0-alpha.5.1) listou os seis tipos. A sessão `01a2c7f7-198d-7302-a3e6-d66f6679b03c` registrou `spawn_agent` e espera concluída para DevOps, `/root/setup_local`, ID `01a2c7f7-3e9b-7162-93cf-9bf8a3e55d1f`.
 - Houve erro de contexto efêmero e duas falhas de shell com `app runtime provisioning service is unavailable`. O agente comunicou o bloqueio sem confirmar branch ou conteúdo. A revisão automática impediu o reenvio dos documentos por stdin. Leitura integral pelo DevOps, bloqueio efetivo de escrita e execução dos outros cinco tipos não validados. Sem testes de produto.
 
-### Revisão independente — 30/12/2026
+### Revisão independente — 30/12/2026 (pré-commit Codex)
 
-O subagente existente `code-review` (`/root/review`) inspecionou os seis TOMLs locais antes dos registros documentais, sem editar. Usou `python -B` com `tomllib`, `git status -sb -uall` e `git remote`. Nenhum achado estático. Recomenda aprovar a configuração estática, com ressalva sobre descoberta e isolamento. O teste posterior confirmou descoberta no CLI. Aceite e merge pendentes.
+O subagente existente `code-review` (`/root/review`) inspecionou os seis TOMLs locais antes dos registros documentais, sem editar. Usou `python -B` com `tomllib`, `git status -sb -uall` e `git remote`. Nenhum achado estático. Recomenda aprovar a configuração estática, com ressalva sobre descoberta e isolamento. O teste posterior confirmou descoberta no CLI.
 
 ### Como acionar
 
@@ -85,7 +97,7 @@ Abra uma nova conversa do Codex na raiz do projeto confiável com esta configura
 
 ### SETUP-CODEX — Homologação operacional em 30/12/2026
 
-Gustavo aprovou a configuração estática e autorizou o commit local na mesma branch. Homologação operacional bloqueada. Codex conferiu os seis TOMLs com Python e leu os seis perfis no desktop. A conversa existente recusou o tipo Tech Lead. O CLI do aplicativo Windows reconheceu os seis em nova sessão.
+Gustavo aprovou a configuração estática e autorizou o commit local na mesma branch (`5c0e7dc6b3edbd20b46124c123282dc22cfb1cf1`). Homologação operacional bloqueada. Codex conferiu os seis TOMLs com Python e leu os seis perfis no desktop. A conversa existente recusou o tipo Tech Lead. O CLI do aplicativo Windows reconheceu os seis em nova sessão.
 
 Sessão `01a2c7f9-cec3-7152-a6fa-eb196b4c90b1`, via `codex exec --sandbox read-only --json`, sem modo efêmero. O coordenador disparou os seis tipos com `fork_turns: none` antes da espera, com paralelismo conforme capacidade. Todos finalizaram com bloqueio de shell.
 
@@ -101,3 +113,18 @@ Sessão `01a2c7f9-cec3-7152-a6fa-eb196b4c90b1`, via `codex exec --sandbox read-o
 O controle `Get-Location` funcionou no desktop. No CLI, o mesmo controle no coordenador e as seis tentativas de leitura falharam em `CreateProcess` com `app runtime provisioning service is unavailable; refusing helper fallback`. A falha precede o acesso aos arquivos e persiste sem modo efêmero. O serviço de execução estava indisponível nesse contexto do CLI. A causa local exata e a participação da sandbox permanecem indeterminadas. A delegação respondeu normalmente, sem evidência de indisponibilidade geral da plataforma.
 
 Os seis pararam diante do bloqueio, sem edições ou elevação. Nenhum conseguiu citar a restrição solicitada. A abertura de arquivo existente com acesso de escrita, sem truncar nem gravar bytes, dependia do sucesso da leitura. O isolamento permanece sem comprovação. Repetir após o controle funcionar no mesmo ambiente somente leitura, sem alterar permissões. Fase 0, R$ 0 e backlog preservados.
+
+### Revisão independente consolidada — 30/12/2026 (Antigravity)
+
+- Data, tarefa, revisores e commit efetivamente revisado: 30/12/2026 — `SETUP-CODEX` — revisão paralela somente leitura por Tech Lead (`8b0305d0-e927-48ab-8ceb-3429fc131b71`), QA Engineer (`cb7df528-c098-46c0-b8e5-128945fe5eeb`) e DevOps Engineer (`86f94953-24dd-481b-994d-245d0562d6a1`) — commit `5c0e7dc6b3edbd20b46124c123282dc22cfb1cf1` na branch `codex/setup-agent-team`.
+- Requisitos e critérios avaliados: integridade Git, ausência de segredos/dependências, aderência à Fase 0 e orçamento R$ 0, preservação de `.agents/` e `agents/*.md`, correspondência entre `.codex/agents/gaplab-*.toml` e `agents/*.md`, e diagnóstico de provisionamento.
+- Achados principais:
+  - Bloqueante para merge estático na `main`: nenhum.
+  - Bloqueante para homologação operacional: leitura em runtime e isolamento `read-only` permanecem sem comprovação devido à falha de `CreateProcess` no `codex exec` Windows.
+  - Importantes: ajuste documental do hash `5c0e7dc` e contradição de texto em `docs/HANDOFF.md` (corrigidos nesta consolidação); `sandbox_mode = "read-only"` e trava de Fase 0 nos TOMLs precisarão de atualização após aprovação da Fase 1; `gaplab-tech-lead.toml` proíbe novas delegações (diferente de `agents/tech-lead.md`); descoberta de `.codex/agents/` exige nova sessão do Codex.
+- Conclusão e aceite humano: configuração estática aprovada por Gustavo em 30/12/2026 com autorização de merge na `main`.
+- Limitações operacionais pendentes pós-merge:
+  1. Leitura real de `AGENTS.md` e `agents/*.md` pelos 6 subagentes do Codex não comprovada em runtime.
+  2. Isolamento `read-only` (bloqueio efetivo de gravação) não comprovado em runtime.
+  3. Execução via `codex exec` no Windows indisponível até normalização do `app runtime provisioning service`.
+  4. Atualização necessária dos TOMLs para perfis com escrita quando a Fase 1 for aprovada.
