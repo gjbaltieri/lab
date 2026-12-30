@@ -397,3 +397,11 @@ Sem validação integral de OpenAPI, simulação de relógio em serviço ou inte
   - `docker info` falhou porque o daemon do Docker Desktop não estava em execução nesta máquina Windows (`//./pipe/dockerDesktopLinuxEngine` indisponível). Portanto, a subida real (`docker compose up`), o teste negativo de credencial cruzada no PostgreSQL em runtime e o smoke test de rede no Nginx/RabbitMQ precisam ser executados pelo revisor/ambiente com Docker ativo antes do aceite final.
 - Riscos e custo: orçamento R$ 0 mantido; apenas bibliotecas OSS locais e GitHub Actions gratuito.
 - Revisão necessária: revisão independente pelo **OpenAI Codex** (verificando código, isolamento, segurança, CI e executando `docker compose up` se o daemon estiver ativo) antes do aceite de Gustavo e início da `T-007`.
+
+## Revisão independente — 30/12/2026 — T-006 — Codex
+
+**Pedir ajustes** em `gemini/t-006-foundation`. Comparei `34679e5` com `d0385ac` e `40ade2a` com `34679e5`. O [parecer completo](reviews/T-006-independent-review.md) registra evidências, arquivos e critérios de reconferência.
+
+Bloqueantes mantidos nos dois commits — migração de Knowledge ausente na inicialização, incompatibilidades com OpenAPI, renovação incompleta da demo e script de inicialização incompatível com checkout CRLF. A porta configurável do segundo commit também exige alinhar a origem pública.
+
+Contratos estáticos e dez testes unitários passaram. No ambiente já ativo, isolamento cruzado e bloqueio de rotas internas confirmados. Saúde de Knowledge retornou 200 sem as tabelas necessárias. Sem subida limpa, CI remota, merge ou início da T-007. Aguardar correções do Gemini e nova conferência.
