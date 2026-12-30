@@ -70,7 +70,7 @@ Usar `Error` com mensagem segura, código estável, identificador de correlaçã
 
 ## Evolução e validação
 
-Mudanças incompatíveis exigem aprovação, nova versão paralela de rota ou mensagem, exemplos e testes de produtor e consumidor antes da migração. Objetos fechados podem rejeitar até campos opcionais novos. Exigir prova de compatibilidade antes de manter v1. Remover a versão anterior só após migrar clientes e drenar mensagens antigas, inclusive DLQ.
+Mudanças incompatíveis exigem aprovação, nova versão paralela de rota ou mensagem, exemplos e testes de produtor e consumidor antes da migração. **Política para objetos fechados e `schemaVersion` (`T005-I5`):** enquanto `additionalProperties: false` e `schemaVersion: 1` estiverem ativos nos esquemas `v1`, nenhum produtor pode emitir campos extras sem nova versão paralela (`v2`) e teste prévio de compatibilidade com consumidores anteriores (inclusive para futuros metadados vetoriais da Fase 4). Remover a versão anterior só após migrar clientes e drenar mensagens antigas, inclusive DLQ.
 
 Na raiz, com Python 3.9+ disponível como `python`, escolher o comando do ambiente. Nenhum instala pacotes.
 

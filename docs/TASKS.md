@@ -1,6 +1,6 @@
 # Backlog e controle de trabalho
 
-Estado: Fase 1 em andamento (`T-001` a `T-005` `DONE` em `main`). `T-006` autorizada ao Gemini / Antigravity em branch isolada; demais tarefas permanecem em `TODO`.
+Gustavo aceitou a T-006. As tarefas T-001 a T-006 estão em `DONE` na `main`. A T-007 e as seguintes permanecem em `TODO`, sem autorização de início.
 Estados: `TODO`, `IN_PROGRESS`, `IN_REVIEW`, `BLOCKED`, `DONE`. A reserva deve ser autorizada pelo usuário; atualizar uma tarefa antes de abrir outra que toque no mesmo escopo.
 
 | ID | Fase | Tarefa | Responsável sugerido | Depende de | Estado |
@@ -10,7 +10,7 @@ Estados: `TODO`, `IN_PROGRESS`, `IN_REVIEW`, `BLOCKED`, `DONE`. A reserva deve s
 | T-003 | 0 | Consolidar propostas e aprovar decisões iniciais | Gustavo | T-001, T-002 | DONE |
 | T-004 | 0 | Analisar opções de hospedagem, cotas e plano de teste | Gemini ou Codex | T-003 | DONE |
 | T-005 | 1 | [Propor estrutura de código e contratos versionados](../contracts/README.md) | Codex | Aprovação fase 1 | DONE |
-| T-006 | 1 | Ambiente local e CI; isolamento e autenticação | Gemini | T-005 aprovado | IN_PROGRESS |
+| T-006 | 1 | Ambiente local e CI; isolamento e autenticação | Gemini | T-005 aprovado | DONE |
 | T-007 | 2 | Upload, processamento e busca lexical | A definir | T-006 | TODO |
 | T-008 | 3 | Exercícios, tentativas e revisão | A definir | T-006, T-007 | TODO |
 | T-009 | 4 | Busca híbrida, benchmark e resiliência | A definir | T-007, T-008 | TODO |
@@ -29,6 +29,14 @@ Referência [55a06b4, seção 3](https://github.com/gjbaltieri/lab/blob/55a06b44
 | T005-S3 | Médio · recuperação | 2 · T-007 | Declarar Retry-After opcional em Error429 e Error503 de ambas as APIs e testar espera com e sem indicação do servidor. |
 | T005-S2 | Alto · privacidade | 3 · T-008 | Explicitar em getExerciseForEdit que source é omitido para material removido. Verificar edição sem reintroduzir referências excluídas. |
 | T005-S5 | Médio · consistência | 3 · T-008 | Definir 409 em createExercise para fonte em DELETING, sem expor recursos alheios. Testar a disputa entre autoria e exclusão. |
+
+## Pendências de cobertura após o aceite da T-006
+
+A [revisão independente](https://github.com/gjbaltieri/lab/blob/8cdbb85/docs/reviews/T-006-independent-review.md) e a conferência de `e8aed62` deixam os seguintes testes para planejamento, sem reserva de tarefa.
+
+- **R1 — Knowledge.** Demonstrar recuperação automática com banco atrasado e reinício com volume existente.
+- **R2 — Sessão DEMO.** Validar a renovação via Knowledge com cliente que respeite a expiração do cookie. Testar falha entre gravações e duplicatas simultâneas no PostgreSQL.
+- **R3 — CI e T005-I6.** A CI verifica duas DLQs e cinco ligações. Falta testar entrega e rejeição de mensagens, comparar respostas HTTP reais com OpenAPI e documentar cadastro e login. Ampliar o teste de atualização para executar o serviço com dados anteriores, incluindo coleção privada e sessão DEMO.
 
 ## Reserva de tarefa
 

@@ -133,6 +133,10 @@ def check_http():
     require("content" not in source["responses"]["204"], "Validação não deve retornar texto")
     cookie = operations["startDemo"]["responses"]["201"]["headers"]["Set-Cookie"]
     require("SameSite=Lax" in cookie["description"], "Cookie da demo")
+    end_cookie = operations["endSession"]["responses"]["204"]["headers"]["Set-Cookie"]
+    require(end_cookie["required"] and "Max-Age=0" in end_cookie["description"] and "Path=/" in end_cookie["description"],
+            "Limpeza de cookie em endSession")
+    require(schemas["study"]["Error"] == schemas["knowledge"]["Error"], "Schema Error divergente entre APIs")
     require(operations["uploadMaterial"]["responses"]["202"]["headers"]["Location"]["required"],
             "Location ausente")
     require(any(p.get("name") == "Idempotency-Key" and p["in"] == "header" and p["required"]

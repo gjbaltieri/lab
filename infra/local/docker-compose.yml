@@ -1,0 +1,138 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: ${POSTGRES_SUPERUSER:-gaplab_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERPASS:-dev_only_admin_pass_change_me}
+      STUDY_DB_NAME: ${STUDY_DB_NAME:-study_db}
+      STUDY_DB_USER: ${STUDY_DB_USER:-study_user}
+      STUDY_DB_PASSWORD: ${STUDY_DB_PASSWORD:-dev_only_study_pass_change_me}
+      KNOWLEDGE_DB_NAME: ${KNOWLEDGE_DB_NAME:-knowledge_db}
+      KNOWLEDGE_DB_USER: ${KNOWLEDGE_DB_USER:-knowledge_user}
+      KNOWLEDGE_DB_PASSWORD: ${KNOWLEDGE_DB_PASSWORD:-dev_only_knowledge_pass_change_me}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres/01-init-dbs.sh:/docker-entrypoint-initdb.d/01-init-dbs.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_SUPERUSER:-gaplab_admin}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - internal
+
+  rabbitmq:
+    image: rabbitmq:3.13-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-gaplab_mq}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-dev_only_mq_pass_change_me}
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - internal
+
+  study-api:
+    build:
+      context: ../../services/study
+    environment:
+      PORT: "3001"
+      DATABASE_URL: postgres://${STUDY_DB_USER:-study_user}:${STUDY_DB_PASSWORD:-dev_only_study_pass_change_me}@postgres:5432/${STUDY_DB_NAME:-study_db}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-gaplab_mq}:${RABBITMQ_PASSWORD:-dev_only_mq_pass_change_me}@rabbitmq:5672
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-dev_only_internal_service_token_change_me}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:${GATEWAY_PORT:-8080}}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://localhost:3001/study/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - internal
+
+  knowledge-api:
+    build:
+      context: ../../services/knowledge
+      dockerfile: Dockerfile.api
+    environment:
+      PORT: "8000"
+      DATABASE_URL: postgresql://${KNOWLEDGE_DB_USER:-knowledge_user}:${KNOWLEDGE_DB_PASSWORD:-dev_only_knowledge_pass_change_me}@postgres:5432/${KNOWLEDGE_DB_NAME:-knowledge_db}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-gaplab_mq}:${RABBITMQ_PASSWORD:-dev_only_mq_pass_change_me}@rabbitmq:5672
+      STUDY_INTERNAL_URL: http://study-api:3001/study/v1
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-dev_only_internal_service_token_change_me}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:${GATEWAY_PORT:-8080}}
+      PRIVATE_STORAGE_DIR: /var/lib/gaplab/storage
+    volumes:
+      - knowledge_storage:/var/lib/gaplab/storage
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      study-api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/knowledge/v1/health')\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - internal
+
+  knowledge-worker:
+    build:
+      context: ../../services/knowledge
+      dockerfile: Dockerfile.worker
+    environment:
+      DATABASE_URL: postgresql://${KNOWLEDGE_DB_USER:-knowledge_user}:${KNOWLEDGE_DB_PASSWORD:-dev_only_knowledge_pass_change_me}@postgres:5432/${KNOWLEDGE_DB_NAME:-knowledge_db}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-gaplab_mq}:${RABBITMQ_PASSWORD:-dev_only_mq_pass_change_me}@rabbitmq:5672
+      PRIVATE_STORAGE_DIR: /var/lib/gaplab/storage
+    volumes:
+      - knowledge_storage:/var/lib/gaplab/storage
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - internal
+
+  web:
+    build:
+      context: ../../apps/web
+    networks:
+      - internal
+
+  gateway:
+    image: nginx:1.27-alpine
+    ports:
+      - "127.0.0.1:${GATEWAY_PORT:-8080}:80"
+    volumes:
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      study-api:
+        condition: service_healthy
+      knowledge-api:
+        condition: service_healthy
+      web:
+        condition: service_started
+    networks:
+      - internal
+
+volumes:
+  pgdata:
+  rabbitmq_data:
+  knowledge_storage:
+
+networks:
+  internal:
+    driver: bridge

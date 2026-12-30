@@ -372,3 +372,111 @@ Sem validação integral de OpenAPI, simulação de relógio em serviço ou inte
 
 - **Aceite e merge:** Gustavo aprovou a `T-005` em 30/12/2026 e autorizou o início da `T-006`. Integradas na `main` as entregas `b5f8fb1` (`codex/t-005-contracts`), `55a06b4` (`gemini/t-005-independent-review`) e `cd25284` (`gemini/t-005-final-review`).
 - **Estado do backlog:** `T-005` marcada como `DONE`; `T-006` iniciada em `IN_PROGRESS` pelo Gemini / Antigravity na branch `gemini/t-006-foundation`, respeitando orçamento R$ 0 e pendências `T005-S1`, `T005-S4`, `T005-I6` e `T005-I5`.
+
+
+## Entrega — 30/12/2026 — T-006 — Ambiente local, CI, isolamento e autenticação
+
+- Data, tarefa e agente autor: 30/12/2026 — `T-006` (Fase 1) — Gemini / Antigravity.
+- Branch e commit-base: `gemini/t-006-foundation`, base `d0385ac` (`main`).
+- Estado: entregue para revisão independente do OpenAI Codex (`IN_REVIEW` em `docs/TASKS.md`).
+- Objetivo e requisitos relacionados: fundação local reproduzível (`D-004`, `D-005`), isolamento de bancos, bloqueio de rotas internas no proxy (`T005-S1`), limpeza de cookie em `endSession` (`T005-S4`), política de evolução (`T005-I5`), verificador ampliado (`T005-I6`), autenticação simples (`D-010`), expiração de 24h (`D-014`) e CI gratuito no GitHub Actions (`RNF-01`, `RNF-05`).
+- Mudanças realizadas e arquivos:
+  - `contracts/http/v1/study.openapi.json`, `contracts/README.md`, `contracts/check_contracts.py` (atendendo `T005-S4`, `T005-I5`, `T005-I6`).
+  - `infra/local/docker-compose.yml`, `infra/local/.env.example`, `infra/local/postgres/01-init-dbs.sh`, `infra/local/nginx/default.conf` (dois bancos isolados + `pgvector`, RabbitMQ interno, Nginx bloqueando `/study/v1/internal/*` e `/knowledge/v1/internal/*` com `403`, removendo `X-Delegated-Session` externo).
+  - `services/study/` (`package.json`, `tsconfig.json`, `Dockerfile`, `migrations/001_init.sql`, `src/{auth,store,app,server}.ts`, `tests/study.test.ts`).
+  - `services/knowledge/` (`requirements.txt`, `Dockerfile.api`, `Dockerfile.worker`, `migrations/001_init.sql`, `src/api/app.py`, `src/worker/main.py`, `tests/test_knowledge.py`).
+  - `apps/web/` (`package.json`, `tsconfig.json`, `vite.config.ts`, `index.html`, `src/{main,App}.tsx`, `Dockerfile`).
+  - `.github/workflows/ci.yml` (pipeline gratuito em `ubuntu-latest`).
+- Comandos e resultados de verificação reais:
+  - `powershell -ExecutionPolicy Bypass -File ./contracts/Test-Contracts.ps1`: exit 0 (`HTTP: 23 operações...`, `RabbitMQ: estrutura dos cinco exemplos conferida.`).
+  - `docker compose -f infra/local/docker-compose.yml config --quiet`: exit 0 (`COMPOSE_CONFIG_OK`).
+  - `services/study`: `npm run typecheck` (`tsc --noEmit`) OK; `npm test` (`node --test tests/study.test.ts`) — **5/5 passaram**.
+  - `services/knowledge`: `.venv\Scripts\python.exe -m unittest discover -s tests -p "test_*.py" -v` — **5/5 passaram**.
+  - `apps/web`: `npm run typecheck` OK; `npm run build` (`vite build`) OK.
+- Limitações e testes não executados:
+  - `docker info` falhou porque o daemon do Docker Desktop não estava em execução nesta máquina Windows (`//./pipe/dockerDesktopLinuxEngine` indisponível). Portanto, a subida real (`docker compose up`), o teste negativo de credencial cruzada no PostgreSQL em runtime e o smoke test de rede no Nginx/RabbitMQ precisam ser executados pelo revisor/ambiente com Docker ativo antes do aceite final.
+- Riscos e custo: orçamento R$ 0 mantido; apenas bibliotecas OSS locais e GitHub Actions gratuito.
+- Revisão necessária: revisão independente pelo **OpenAI Codex** (verificando código, isolamento, segurança, CI e executando `docker compose up` se o daemon estiver ativo) antes do aceite de Gustavo e início da `T-007`.
+
+- **Validação em runtime via Docker Compose (30/12/2026 — projeto descartável `gaplab-smoke`, `GATEWAY_PORT=18080` pois porta `8080` estava ocupada no host):**
+  - `docker compose -p gaplab-smoke -f infra/local/docker-compose.yml up -d`: **7/7 containers ativos** (`postgres`, `rabbitmq`, `study-api`, `knowledge-api`, `gateway` `healthy`; `knowledge-worker` logando `topology_ready`; `web` servindo).
+  - `GET /study/v1/health` (`200`), `GET /knowledge/v1/health` (`200`), `GET /` (`200`).
+  - **Bloqueio de ingresso (`T005-S1`):** `POST /study/v1/internal/...` e `POST /knowledge/v1/internal/...` retornaram **`403`** no Nginx.
+  - **Isolamento de bancos (`D-004`):** `psql -U study_user -d knowledge_db` e `psql -U knowledge_user -d study_db` falharam com `FATAL: permission denied for database` (`exit=2`); `pgvector` (`vector`) confirmado em `knowledge_db`.
+  - **Fluxo real de sessão/CSRF/persistência:** `startDemo` sem `Origin` (`403`), com `Origin` (`201`), `getSession` (`200`), `endSession` (`204` + `Set-Cookie: gaplab_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`), reuso (`401`), `register` (`201`), `createCollection` (`201`), `restart study-api` sem `-v` seguido de `login` (`200`) e `listCollections` (`200`) preservando a coleção criada.
+  - Limpeza final concluída com `docker compose -p gaplab-smoke down -v`.
+
+
+## Resposta à revisão independente — 30/12/2026 — T-006 — Antigravity
+
+- Data, tarefa e parecer revisado: 30/12/2026 — `T-006` — resposta aos 4 bloqueantes e 3 importantes de `codex/t-006-independent-review` (`docs/reviews/T-006-independent-review.md`).
+- Subagentes reais acionados em paralelo:
+  - **Backend Engineer (`e408ce5c-98d4-4e24-8d06-0be4f4a69951`):** `services/study/` e `services/knowledge/`.
+  - **Frontend Engineer (`9bdc6335-3398-4875-9ef6-94740ec51931`):** `apps/web/`.
+  - **DevOps Engineer (`f4f73435-fa04-41b3-8e8a-946e1672efbb`):** `.gitattributes`, `infra/local/` e `.github/workflows/ci.yml`.
+- Correções aplicadas (preservando contratos da `T-005`, orçamento R$ 0 e escopo `T-006`):
+  1. **Bloqueante 1 (Knowledge esquema/health):** `services/knowledge/src/api/app.py` e `src/worker/main.py` agora aplicam `migrations/001_init.sql` na inicialização (com falha explícita) e `PgKnowledgeStore.check_health()` verifica `SELECT 1`, extensão `vector` e as 4 tabelas (`materials`, `material_versions`, `chunks`, `outbox_events`).
+  2. **Bloqueante 2 (Alinhamento Study/SPA ao OpenAPI v1):** rota `/study/v1/demo-sessions`, `Session.mode = 'DEMO' | 'PRIVATE'`, `Collection` com `collectionId` e `name`, códigos `Error` exatos do enum OpenAPI (`INVALID_REQUEST`, `UNAUTHENTICATED`, `SESSION_EXPIRED`, `FORBIDDEN`, `NOT_FOUND`, `UNAVAILABLE`, etc.) e `JSON.parse` inválido retornando `400 INVALID_REQUEST`.
+  3. **Bloqueante 3 (Renovação da demo `D-014` / `CT-15`):** `GET /study/v1/session` e `GET /study/v1/collections` renovam `expiresAt = now + 24h` no servidor e reenviam `Set-Cookie` com `Max-Age=86400`; sessões expiradas/revogadas retornam `401 SESSION_EXPIRED` com `Max-Age=0`.
+  4. **Bloqueante 4 (LF em `.sh` no Windows):** `.gitattributes` criado com `*.sh text eol=lf` e `infra/local/postgres/01-init-dbs.sh` renormalizado para LF (`i/lf w/lf`).
+  5. **Importante 1 (`PUBLIC_ORIGIN` vs `GATEWAY_PORT`):** `docker-compose.yml` deriva `PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:${GATEWAY_PORT:-8080}}`.
+  6. **Importante 2 (Bindings RabbitMQ `T005-I6`):** `services/study/src/server.ts` vincula `study.materials.v1` a `knowledge.events` para `DocumentReady.v1`, `DocumentFailed.v1`, `EmbeddingStatusChanged.v1` e `DocumentDeleted.v1`.
+  7. **Importante 3 (CI reprodutível):** `.github/workflows/ci.yml` usa estritamente `npm ci` e adiciona o job `integration-compose`.
+- Verificações e regressão executadas após as correções:
+  - `services/study`: `npm run typecheck` OK; `npm test` — **6/6 testes passaram** (incluindo regressão `t0 -> t+23h -> t+25h`, `BACKGROUND`, `USER` idempotente, `endSession` + reuso `401 SESSION_EXPIRED`, `400 INVALID_REQUEST`).
+  - `services/knowledge`: `.venv\Scripts\python.exe -m unittest discover -s tests -p "test_*.py" -v` — **8/8 testes passaram** (incluindo `503 UNAVAILABLE` em esquema ausente).
+  - `apps/web`: `npm run typecheck` e `npm run build` OK.
+  - **Docker Compose isolado (`gaplab-t006-retest`, volumes novos, `GATEWAY_PORT=18081` sem sobrescrever `PUBLIC_ORIGIN`):**
+    - 7/7 containers ativos (`postgres`, `rabbitmq`, `study-api`, `knowledge-api`, `gateway` `healthy`).
+    - `knowledge_db` com 4 tabelas (`chunks`, `material_versions`, `materials`, `outbox_events`) + `vector`; `study_db` com 4 tabelas (`collections`, `demo_interactions`, `sessions`, `users`).
+    - `rabbitmqctl list_bindings`: confirmadas todas as ligações de `knowledge.commands` (`ProcessDocument.v1`) e `knowledge.events` (`DocumentReady.v1`, `DocumentFailed.v1`, `EmbeddingStatusChanged.v1`, `DocumentDeleted.v1`).
+    - `POST /study/v1/demo-sessions` com `Origin: http://localhost:8080` → `403`; com `Origin: http://localhost:18081` → `201`; `GET /session` → `200` com `Set-Cookie` `Max-Age=86400`; `DELETE /session` → `204` (`Max-Age=0`); reuso → `401 SESSION_EXPIRED`; `register` → `201` (`PRIVATE`); `createCollection` (`name`) → `201` (`collectionId`, `name`).
+    - `validateSource` contra PostgreSQL real → `404 NOT_FOUND`.
+    - Limpeza concluída com `docker compose -p gaplab-t006-retest down -v` (volumes existentes preservados).
+- Estado: pronto para reconferência do OpenAI Codex e aceite de Gustavo. Sem merge e sem início da `T-007`.
+
+
+## Resposta à reconferência (964b975) — 30/12/2026 — T-006 — Antigravity
+
+- Data, tarefa e parecer revisado: 30/12/2026 — `T-006` — resposta à reconferência do Codex (`codex/t-006-independent-review`, `7b44aa0`) sobre `964b975`.
+- Subagentes reais acionados em paralelo:
+  - **Backend Engineer (`fbe7f766-a9a7-4786-8723-c8b8b0686c7c`):** `services/study/` e `services/knowledge/`.
+  - **DevOps Engineer (`9709a6e7-8f90-4cd2-9e42-c575f7ed774c`):** `.github/workflows/ci.yml`.
+  - **Browser (`c3d09f01-184d-4f85-9108-40f35fd19de4`):** teste ponta a ponta na interface web.
+- Correções implementadas:
+  1. **Migração incremental `AUTH` → `PRIVATE` (`services/study/`):** criado `services/study/migrations/002_auth_to_private.sql` e controle transacional `schema_migrations` com `pg_advisory_lock(748290)` em `services/study/src/server.ts`, convertendo `AUTH` → `PRIVATE`, atualizando `sessions_mode_check` e preservando usuários, coleções e sessões `DEMO`.
+  2. **Desacoplamento e serialização em Knowledge (`services/knowledge/`):** criado `services/knowledge/src/db.py` (`pg_advisory_lock(748291)` em `apply_migrations`); `src/api/app.py` aplica migração apenas no `lifespan` (não no import); `src/worker/main.py` importa apenas `src.db` e só confere prontidão (`check_health()`) sem disputar DDL.
+  3. **Renovação delegada transacional (`services/study/src/store.ts` e `app.ts`):** `PgStudyStore.authorizeCollection` executa inserção em `demo_interactions` e `UPDATE sessions ... WHERE revoked_at IS NULL AND expires_at > NOW() RETURNING expires_at` na mesma transação (`ROLLBACK` se expirada/revogada); `renewDemoSession` verifica `rowCount > 0` retornando `Date | null`.
+  4. **CI e `T005-I6` (`.github/workflows/ci.yml`):** `integration-compose` aguarda `topology_ready` do worker, falha explicitamente se faltar qualquer uma das 2 DLQs ou 5 bindings no RabbitMQ, e testa o upgrade incremental `AUTH` → `PRIVATE` do Study em banco isolado.
+- Evidências reais executadas após as edições:
+  - **Unitários e contratos:** `services/study` (`npm run typecheck` OK, `npm test` — **8/8 passaram**); `services/knowledge` (`unittest` — **9/9 passaram**); `contracts/Test-Contracts.ps1` (exit `0`).
+  - **Cenário 1 — Instalação limpa (`gaplab-t006-clean`, `GATEWAY_PORT=18082`):** 7/7 containers ativos/saudáveis; `schema_migrations` (`001_init.sql`, `002_auth_to_private.sql`); `sessions_mode_check` (`DEMO`, `PRIVATE`); `knowledge_db` com 4 tabelas; `knowledge-worker` aguardou esquema e logou `topology_ready`; `rabbitmqctl list_bindings` com os 5 bindings e 2 DLQs.
+  - **Teste de navegador (`http://localhost:18082/`, subagente `browser` `c3d09f01-184d-4f85-9108-40f35fd19de4`):** `Iniciar demonstração` (`POST /study/v1/demo-sessions` `201`) → exibiu `"Sessão de demonstração ativa (expira após 24h de inatividade)."` + JSON `DEMO`; `Encerrar sessão` (`DELETE /study/v1/session` `204`) → exibiu `"Sessão encerrada."` e limpou o JSON.
+  - **Cenário 2 — Atualização a partir de `40ade2a` (`gaplab-t006-upgrade`, `GATEWAY_PORT=18083`):** aplicado `001_init.sql` de `40ade2a` (`DEMO`/`AUTH`) + inseridos usuário `upgrade@example.com`, coleção `Colecao Anterior 40ade2a`, sessão `AUTH` e sessão `DEMO`; após subir novo `study-api` sem `-v` e reiniciar `study-api` 2x, `002_auth_to_private.sql` foi aplicada, sessão `AUTH` foi convertida para `PRIVATE`, `DEMO` preservada, `login` (`200` `PRIVATE`), `listCollections` (`200` retornando `Colecao Anterior 40ade2a`) e `register` novo (`201` `PRIVATE`).
+  - Ambos os ambientes descartáveis limpos com `down -v` sem afetar volumes existentes.
+- Estado: pronto para reconferência final do OpenAI Codex e aceite de Gustavo. Sem merge e sem início da `T-007`.
+
+
+## Correção de bloqueante na CI — 30/12/2026 — T-006 — Antigravity
+
+- Data, tarefa e parecer revisado: 30/12/2026 — `T-006` — correção do bloqueante apontado pelo Codex em `8cdbb85` (`docs/reviews/T-006-independent-review.md`).
+- Correção aplicada em `.github/workflows/ci.yml`:
+  - Separados `DROP DATABASE IF EXISTS study_upgrade_test;` e `CREATE DATABASE study_upgrade_test;` em dois argumentos `-c` distintos na mesma chamada `psql`, evitando o bloco transacional implícito.
+- Evidências executadas:
+  - **Local (`gaplab-ci-local`, `GATEWAY_PORT=18084`):** executadas todas as etapas do job `integration-compose` (`DROP DATABASE` + `CREATE DATABASE`, simulação `AUTH` → `002_auth_to_private.sql` → `migrated_mode=PRIVATE`, `knowledge-worker` `topology_ready=OK`, RabbitMQ `2` DLQs e `5` bindings `OK`, limpeza `down -v`).
+  - **GitHub Actions remoto (commit `126e6e5`, run [`52856411275`](https://github.com/gjbaltieri/lab/actions/runs/52856411275)):** `completed / success` em todos os 5 jobs (`contracts`, `study-api`, `knowledge-api`, `web` e `integration-compose`).
+- Estado: pronto para reconferência final e aceite de Gustavo. Sem merge e sem início da `T-007`.
+
+## T-006 — Conferência independente da CI pelo Codex
+
+**Bloqueante de 8cdbb85 resolvido.** A separação dos dois argumentos `psql -c` já estava publicada em `126e6e5`. Conferi no GitHub Actions os cinco jobs e todas as etapas de integração da [correção](https://github.com/gjbaltieri/lab/actions/runs/52856411275/job/163626699085) e de [4589e00](https://github.com/gjbaltieri/lab/actions/runs/52856724954/job/163627770589). Todos passaram.
+
+Reexecutei os blocos do job em `4589e00` no projeto descartável `gaplab-check-f7d81c3939`, porta 18087. A primeira tentativa local terminou antes das verificações e a segunda retornou erro 23 do curl. No Windows, passei o script por argumento ao Bash e usei NUL para descartar o corpo das respostas. Mantive o workflow Linux intacto.
+
+A execução completa terminou com código 0. Passaram saúde dos serviços e gateway, quatro tabelas e vector, dois HTTP 403 e isolamento de CONNECT. O teste isolado converteu uma sessão AUTH em PRIVATE e aceitou nova sessão PRIVATE. O worker registrou `topology_ready`. A consulta ao RabbitMQ confirmou duas DLQs e cinco bindings. O teste verifica a topologia, sem publicar mensagens. A limpeza removeu os recursos do projeto de teste. Recomendo aceite humano da T-006. Sem merge ou início da T-007.
+
+## 30/12/2026 — T-006 aceita e integrada à main — DONE
+
+Gustavo autorizou o aceite e o merge. O Codex confirmou que a branch local e remota `gemini/t-006-foundation` apontavam para `e8aed62` e integrou a entrega sobre `d0385ac`. Os [cinco jobs da branch](https://github.com/gjbaltieri/lab/actions/runs/52859449691) passaram, incluindo a integração completa após a correção do bloqueante de [8cdbb85](https://github.com/gjbaltieri/lab/blob/8cdbb85/docs/reviews/T-006-independent-review.md).
+
+As pendências de recuperação, renovação delegada e cobertura da CI seguem em [TASKS.md](TASKS.md). T-007 permanece em TODO, sem início autorizado.

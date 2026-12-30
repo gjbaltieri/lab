@@ -41,6 +41,12 @@
 - Adicionados os contratos versionados em `contracts/` (`README.md`, `study.openapi.json`, `knowledge.openapi.json`, `message.schema.json`, `examples.json`) e verificadores estáticos (`Test-Contracts.ps1` e `check_contracts.py`).
 - Atualizados `docs/TASKS.md` (`T-005` = `DONE`, `T-006` = `IN_PROGRESS` com pendências `T005-S1`..`T005-S5`/`T005-I5`..`T005-I6` registradas) e `docs/HANDOFF.md`.
 
+## 0.5 — 2026-12-30 — conclusão da T-006
+
+- Gustavo aceitou a T-006 (`DONE`). A integração de `gemini/t-006-foundation` em `e8aed62` inclui ambiente Compose, gateway, autenticação, sessões, isolamento dos bancos e CI.
+- A migração incremental converte sessões AUTH em PRIVATE e preserva sessões DEMO. A CI verifica a atualização, a prontidão do worker e a topologia do RabbitMQ.
+- Os cinco jobs passaram na branch de entrega. As pendências de cobertura permanecem em [TASKS.md](TASKS.md).
+
 ## Próximas versões
 
 Registrar somente mudanças realmente realizadas, com data, tarefa e decisão associada quando pertinente.
