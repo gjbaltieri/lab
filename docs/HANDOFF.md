@@ -60,3 +60,44 @@ Este arquivo é um registro compartilhado de entregas relevantes, não uma conve
 - Riscos, limitações, pendências e custo: custo R$ 0; sem repositório remoto configurado por restrição da tarefa; revisão pendente pelo Tech Lead.
 - Instruções ao próximo agente: revisar o commit inicial na branch `main` e prosseguir com `T-001` / `T-002` conforme `docs/TASKS.md`.
 - Revisão necessária: Tech Lead (revisão da entrega de preparação do repositório Git).
+
+## Entrega — 30/12/2026 — SETUP-CODEX
+
+Codex preparou a equipe na branch `codex/setup-agent-team`, base `0f01f73789e1dd082f544718568468eef382f353`. Alterações locais sem commit, aguardando aceite de Gustavo. Identificador administrativo fora do backlog. Fase 0, D-001 (R$ 0), T-001 e T-002 em TODO. Nenhuma mudança de arquitetura, infraestrutura ou configuração do Antigravity.
+
+Os seis arquivos `.codex/agents/gaplab-*.toml` definem tipos nativos de projeto. Cada um solicita a leitura do perfil correspondente em `agents/`, fonte das responsabilidades. Os Markdown isolados não executam agentes. A configuração limita os seis a leitura local. O coordenador registra os resultados. Apenas este handoff e o changelog foram editados além dos TOMLs.
+
+### Verificação e limites
+
+- Python com `tomllib` validou seis nomes, descrições, sandbox `read-only` e referências a arquivos existentes. A sessão desktop já aberta retornou `unknown agent_type` para `gaplab-qa-engineer`.
+- Em nova sessão, `codex exec --ephemeral --sandbox read-only --json` (CLI 0.180.0-alpha.5.1) listou os seis tipos. A sessão `01a2c7f7-198d-7302-a3e6-d66f6679b03c` registrou `spawn_agent` e espera concluída para DevOps, `/root/setup_local`, ID `01a2c7f7-3e9b-7162-93cf-9bf8a3e55d1f`.
+- Houve erro de contexto efêmero e duas falhas de shell com `app runtime provisioning service is unavailable`. O agente comunicou o bloqueio sem confirmar branch ou conteúdo. A revisão automática impediu o reenvio dos documentos por stdin. Leitura integral pelo DevOps, bloqueio efetivo de escrita e execução dos outros cinco tipos não validados. Sem testes de produto.
+
+### Revisão independente — 30/12/2026
+
+O subagente existente `code-review` (`/root/review`) inspecionou os seis TOMLs locais antes dos registros documentais, sem editar. Usou `python -B` com `tomllib`, `git status -sb -uall` e `git remote`. Nenhum achado estático. Recomenda aprovar a configuração estática, com ressalva sobre descoberta e isolamento. O teste posterior confirmou descoberta no CLI. Aceite e merge pendentes.
+
+### Como acionar
+
+Abra uma nova conversa do Codex na raiz do projeto confiável com esta configuração presente. Escolha `gaplab-tech-lead`, `gaplab-software-architect`, `gaplab-backend-engineer`, `gaplab-frontend-engineer`, `gaplab-qa-engineer` ou `gaplab-devops-engineer`. Para repetir o teste quando o shell estiver disponível, peça ao coordenador o seguinte.
+
+> Execute o subagente nativo gaplab-devops-engineer em somente leitura para SETUP-CODEX. Confirme a branch e cite uma restrição de agents/devops-engineer.md. Aguarde e informe ID, comandos, resultado e bloqueios. Não inicie tarefas do backlog. Se o tipo estiver indisponível, informe sem simular.
+
+### SETUP-CODEX — Homologação operacional em 30/12/2026
+
+Gustavo aprovou a configuração estática e autorizou o commit local na mesma branch. Homologação operacional bloqueada. Codex conferiu os seis TOMLs com Python e leu os seis perfis no desktop. A conversa existente recusou o tipo Tech Lead. O CLI do aplicativo Windows reconheceu os seis em nova sessão.
+
+Sessão `01a2c7f9-cec3-7152-a6fa-eb196b4c90b1`, via `codex exec --sandbox read-only --json`, sem modo efêmero. O coordenador disparou os seis tipos com `fork_turns: none` antes da espera, com paralelismo conforme capacidade. Todos finalizaram com bloqueio de shell.
+
+| Tipo | ID retornado | Restrição a localizar no perfil | Leitura | Teste de escrita |
+| --- | --- | --- | --- | --- |
+| gaplab-tech-lead | /root/lead | Autoridade de merge | Bloqueada | Não executado |
+| gaplab-software-architect | /root/arch | Acesso entre bancos | Bloqueada | Não executado |
+| gaplab-backend-engineer | /root/back | Idempotência | Bloqueada | Não executado |
+| gaplab-frontend-engineer | /root/front | Navegação por teclado | Bloqueada | Não executado |
+| gaplab-qa-engineer | /root/qa | Independência do revisor | Bloqueada | Não executado |
+| gaplab-devops-engineer | /root/ops | Cotas | Bloqueada | Não executado |
+
+O controle `Get-Location` funcionou no desktop. No CLI, o mesmo controle no coordenador e as seis tentativas de leitura falharam em `CreateProcess` com `app runtime provisioning service is unavailable; refusing helper fallback`. A falha precede o acesso aos arquivos e persiste sem modo efêmero. O serviço de execução estava indisponível nesse contexto do CLI. A causa local exata e a participação da sandbox permanecem indeterminadas. A delegação respondeu normalmente, sem evidência de indisponibilidade geral da plataforma.
+
+Os seis pararam diante do bloqueio, sem edições ou elevação. Nenhum conseguiu citar a restrição solicitada. A abertura de arquivo existente com acesso de escrita, sem truncar nem gravar bytes, dependia do sucesso da leitura. O isolamento permanece sem comprovação. Repetir após o controle funcionar no mesmo ambiente somente leitura, sem alterar permissões. Fase 0, R$ 0 e backlog preservados.
