@@ -29,6 +29,12 @@
 - Definidos: topologia com Study + Knowledge + RabbitMQ (`D-005`), autenticação simples na Fase 1 (`D-010`), demo pública sem upload com expiração em 24h (`D-007`, `D-014`), exclusão multiversão e de dados derivados com remoção manual via nova versão (`D-011`, opção `3.2`), revisão até 30 dias com `America/Sao_Paulo` em UTC (`D-012`), critério para PDF misto/sem texto e Markdown (`D-013`) e busca híbrida avaliada na Fase 4 com fallback lexical (`D-006`).
 - Atualizados `docs/REQUIREMENTS.md`, `docs/DOMAIN.md`, `docs/TEST_PLAN.md`, `docs/TASKS.md` (`T-001`..`T-003` = `DONE`) e `docs/HANDOFF.md`.
 
+## 0.3 — 2026-12-30 — conclusão da T-004 e encerramento da Fase 0
+
+- Concluída, revisada de forma cruzada (Gemini `2c1695e` + Codex `d558252`) e integrada na `main` a análise de hospedagem gratuita R$ 0, cotas e plano de validação por gates (`T-004`).
+- Separado o desenvolvimento/teste local (Fases 1–4 via Docker Compose) das pendências exclusivas do piloto público (Fase 5 — `T-010`), preservando as decisões `D-004` a `D-014` e o orçamento R$ 0.
+- Encerrada a Fase 0 mediante aprovação humana de Gustavo (`T-001`..`T-004` = `DONE`) e autorizada a tarefa `T-005` (estrutura de código e contratos versionados) ao OpenAI Codex.
+
 ## Próximas versões
 
 Registrar somente mudanças realmente realizadas, com data, tarefa e decisão associada quando pertinente.

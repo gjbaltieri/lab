@@ -295,3 +295,10 @@ A simulação aponta sobreposição neste handoff. Preservar os registros de amb
 **Recomendo o aceite documental da T-004 e o encerramento da Fase 0 por Gustavo.** O [parecer final](reviews/T-004-independent-review.md) substitui o pedido de ajustes após a conferência de `2c1695e2c8dcc6ff9ee056676ebea9426830ed42` na branch `gemini/t-004-hosting-test-plan`. O autor mapeou as APIs, corrigiu a análise de armazenamento e cobrança, separou as fases locais do piloto e revisou o plano de testes. Nenhum bloqueante documental para desenvolvimento local.
 
 O diff `ba9fb57..2c1695e` passou em `git diff --check`. Sem testes de produto ou implantação. Conferir isolamento do Compose e franquia de CI antes do uso. O piloto depende de comprovar custo zero, expiração e limpeza sem tráfego, restauração e capacidade. Aguardar aceite humano, autorização de integração e aprovação da Fase 1. T-005 não iniciada.
+
+
+## Encerramento da Fase 0 e autorização da T-005 — 30/12/2026
+
+- **Aceite e merge:** Gustavo aprovou a `T-004` e encerrou a **Fase 0** em 30/12/2026, integrando `2c1695e` (`gemini/t-004-hosting-test-plan`) e `d558252` (`codex/t-004-independent-review`) na `main` com preservação integral dos registros.
+- **Estado do backlog:** `T-001`, `T-002`, `T-003` e `T-004` marcadas como `DONE` em `docs/TASKS.md`; `docs/CHANGELOG.md` atualizado para versão `0.3`.
+- **Autorização para `T-005` (Fase 1):** autorizada exclusivamente ao **OpenAI Codex** em branch separada (ex.: `codex/t-005-contracts`), para propor estrutura de código e contratos versionados (`D-004`, `D-005`, `D-010`..`D-014`, orçamento R$ 0). Nenhuma outra tarefa de implementação paralela está autorizada.
