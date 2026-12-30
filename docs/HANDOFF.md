@@ -455,3 +455,14 @@ Sem validação integral de OpenAPI, simulação de relógio em serviço ou inte
   - **Cenário 2 — Atualização a partir de `40ade2a` (`gaplab-t006-upgrade`, `GATEWAY_PORT=18083`):** aplicado `001_init.sql` de `40ade2a` (`DEMO`/`AUTH`) + inseridos usuário `upgrade@example.com`, coleção `Colecao Anterior 40ade2a`, sessão `AUTH` e sessão `DEMO`; após subir novo `study-api` sem `-v` e reiniciar `study-api` 2x, `002_auth_to_private.sql` foi aplicada, sessão `AUTH` foi convertida para `PRIVATE`, `DEMO` preservada, `login` (`200` `PRIVATE`), `listCollections` (`200` retornando `Colecao Anterior 40ade2a`) e `register` novo (`201` `PRIVATE`).
   - Ambos os ambientes descartáveis limpos com `down -v` sem afetar volumes existentes.
 - Estado: pronto para reconferência final do OpenAI Codex e aceite de Gustavo. Sem merge e sem início da `T-007`.
+
+
+## Correção de bloqueante na CI — 30/12/2026 — T-006 — Antigravity
+
+- Data, tarefa e parecer revisado: 30/12/2026 — `T-006` — correção do bloqueante apontado pelo Codex em `8cdbb85` (`docs/reviews/T-006-independent-review.md`).
+- Correção aplicada em `.github/workflows/ci.yml`:
+  - Separados `DROP DATABASE IF EXISTS study_upgrade_test;` e `CREATE DATABASE study_upgrade_test;` em dois argumentos `-c` distintos na mesma chamada `psql`, evitando o bloco transacional implícito.
+- Evidências executadas:
+  - **Local (`gaplab-ci-local`, `GATEWAY_PORT=18084`):** executadas todas as etapas do job `integration-compose` (`DROP DATABASE` + `CREATE DATABASE`, simulação `AUTH` → `002_auth_to_private.sql` → `migrated_mode=PRIVATE`, `knowledge-worker` `topology_ready=OK`, RabbitMQ `2` DLQs e `5` bindings `OK`, limpeza `down -v`).
+  - **GitHub Actions remoto (commit `126e6e5`, run [`52856411275`](https://github.com/gjbaltieri/lab/actions/runs/52856411275)):** `completed / success` em todos os 5 jobs (`contracts`, `study-api`, `knowledge-api`, `web` e `integration-compose`).
+- Estado: pronto para reconferência final e aceite de Gustavo. Sem merge e sem início da `T-007`.
