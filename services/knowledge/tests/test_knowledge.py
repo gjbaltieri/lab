@@ -7,12 +7,15 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from src.api.app import (
-    InMemoryKnowledgeStore,
-    InMemorySourceRecord,
-    PgKnowledgeStore,
     authorize_collection_via_study,
     create_knowledge_app,
 )
+from src.db import (
+    InMemoryKnowledgeStore,
+    InMemorySourceRecord,
+    PgKnowledgeStore,
+)
+from src.worker.main import ensure_schema_ready
 
 INTERNAL_TOKEN = "test-internal-token"
 
@@ -110,22 +113,38 @@ class KnowledgeFoundationTests(unittest.TestCase):
             return conn_cm
 
         # Tudo presente: SELECT 1 -> (1,), vector -> (1,), 4 tabelas -> (4,)
-        with patch("src.api.app.psycopg.connect", return_value=mock_connect_with_results([(1,), (1,), (4,)])):
+        with patch("src.db.psycopg.connect", return_value=mock_connect_with_results([(1,), (1,), (4,)])):
             self.assertTrue(pg_store.check_health())
 
         # Faltando uma tabela: (3,)
-        with patch("src.api.app.psycopg.connect", return_value=mock_connect_with_results([(1,), (1,), (3,)])):
+        with patch("src.db.psycopg.connect", return_value=mock_connect_with_results([(1,), (1,), (3,)])):
             self.assertFalse(pg_store.check_health())
 
         # Extensão vector ausente: None
-        with patch("src.api.app.psycopg.connect", return_value=mock_connect_with_results([(1,), None])):
+        with patch("src.db.psycopg.connect", return_value=mock_connect_with_results([(1,), None])):
             self.assertFalse(pg_store.check_health())
 
     def test_startup_applies_migrations_and_fails_explicitly_on_error(self) -> None:
         with patch.dict("os.environ", {"DATABASE_URL": "postgresql://user:pass@localhost:5432/db"}):
-            with patch.object(PgKnowledgeStore, "apply_migrations", side_effect=RuntimeError("migration failed")):
+            with patch.object(
+                PgKnowledgeStore, "apply_migrations", side_effect=RuntimeError("migration failed")
+            ) as apply_mock:
+                app = create_knowledge_app(internal_service_token=INTERNAL_TOKEN, broker_health_fn=lambda: True)
+                apply_mock.assert_not_called()
                 with self.assertRaises(RuntimeError):
-                    create_knowledge_app(internal_service_token=INTERNAL_TOKEN, broker_health_fn=lambda: True)
+                    with TestClient(app):
+                        pass
+
+    def test_worker_only_checks_readiness_without_applying_migrations(self) -> None:
+        store = MagicMock(spec=PgKnowledgeStore)
+        store.check_health.return_value = True
+        ensure_schema_ready(store)
+        store.check_health.assert_called_once()
+        store.apply_migrations.assert_not_called()
+
+        store.check_health.return_value = False
+        with self.assertRaises(RuntimeError):
+            ensure_schema_ready(store)
 
     def test_validate_source_requires_service_bearer(self) -> None:
         res = self.client.post(

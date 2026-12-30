@@ -45,7 +45,7 @@ export interface StudyStore {
   findUserByEmail(email: string): Promise<UserRecord | null>;
   createSession(mode: SessionMode, tokenHash: string, userId: string | null): Promise<SessionRecord>;
   findActiveSession(tokenHash: string): Promise<{ session: SessionRecord | null; expired: boolean }>;
-  renewDemoSession(sessionId: string): Promise<Date>;
+  renewDemoSession(sessionId: string): Promise<Date | null>;
   revokeSession(sessionId: string): Promise<void>;
   purgeExpiredDemoSessions(): Promise<number>;
   listCollections(session: SessionRecord): Promise<CollectionRecord[]>;
@@ -121,15 +121,16 @@ export class InMemoryStudyStore implements StudyStore {
     return { session, expired: false };
   }
 
-  async renewDemoSession(sessionId: string): Promise<Date> {
-    const nextExp = new Date(this.nowFn() + DEMO_TTL_MS);
+  async renewDemoSession(sessionId: string): Promise<Date | null> {
+    const now = this.nowFn();
+    const nextExp = new Date(now + DEMO_TTL_MS);
     for (const s of this.sessions.values()) {
-      if (s.id === sessionId && s.mode === 'DEMO' && !s.revokedAt) {
+      if (s.id === sessionId && s.mode === 'DEMO' && !s.revokedAt && s.expiresAt.getTime() > now) {
         s.expiresAt = nextExp;
         return nextExp;
       }
     }
-    return nextExp;
+    return null;
   }
 
   async revokeSession(sessionId: string): Promise<void> {
@@ -299,13 +300,16 @@ export class PgStudyStore implements StudyStore {
     };
   }
 
-  async renewDemoSession(sessionId: string): Promise<Date> {
+  async renewDemoSession(sessionId: string): Promise<Date | null> {
     const nextExp = new Date(Date.now() + DEMO_TTL_MS);
-    await this.pool.query(
-      "UPDATE sessions SET expires_at = $1, last_activity_at = NOW() WHERE id = $2 AND mode = 'DEMO' AND revoked_at IS NULL",
+    const res = await this.pool.query(
+      "UPDATE sessions SET expires_at = $1, last_activity_at = NOW() WHERE id = $2 AND mode = 'DEMO' AND revoked_at IS NULL AND expires_at > NOW() RETURNING expires_at",
       [nextExp, sessionId],
     );
-    return nextExp;
+    if ((res.rowCount ?? 0) === 0) {
+      return null;
+    }
+    return new Date(res.rows[0].expires_at);
   }
 
   async revokeSession(sessionId: string): Promise<void> {
@@ -371,17 +375,31 @@ export class PgStudyStore implements StudyStore {
       }
       let expiresAt = session.expiresAt;
       if (params.activity === 'USER') {
-        const ins = await this.pool.query(
-          'INSERT INTO demo_interactions (session_id, interaction_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
-          [session.id, params.interactionId],
-        );
-        if ((ins.rowCount ?? 0) > 0) {
-          const nextExp = new Date(Date.now() + DEMO_TTL_MS);
-          await this.pool.query(
-            'UPDATE sessions SET expires_at = $1, last_activity_at = NOW() WHERE id = $2',
-            [nextExp, session.id],
+        const client = await this.pool.connect();
+        try {
+          await client.query('BEGIN');
+          const ins = await client.query(
+            'INSERT INTO demo_interactions (session_id, interaction_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+            [session.id, params.interactionId],
           );
-          expiresAt = nextExp;
+          if ((ins.rowCount ?? 0) > 0) {
+            const nextExp = new Date(Date.now() + DEMO_TTL_MS);
+            const upd = await client.query(
+              "UPDATE sessions SET expires_at = $1, last_activity_at = NOW() WHERE id = $2 AND mode = 'DEMO' AND revoked_at IS NULL AND expires_at > NOW() RETURNING expires_at",
+              [nextExp, session.id],
+            );
+            if ((upd.rowCount ?? 0) === 0) {
+              await client.query('ROLLBACK');
+              return { allowed: false, reason: 'EXPIRED' };
+            }
+            expiresAt = new Date(upd.rows[0].expires_at);
+          }
+          await client.query('COMMIT');
+        } catch (err) {
+          await client.query('ROLLBACK').catch(() => undefined);
+          throw err;
+        } finally {
+          client.release();
         }
       }
       return {

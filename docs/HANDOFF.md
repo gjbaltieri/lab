@@ -434,3 +434,24 @@ Sem validação integral de OpenAPI, simulação de relógio em serviço ou inte
     - `validateSource` contra PostgreSQL real → `404 NOT_FOUND`.
     - Limpeza concluída com `docker compose -p gaplab-t006-retest down -v` (volumes existentes preservados).
 - Estado: pronto para reconferência do OpenAI Codex e aceite de Gustavo. Sem merge e sem início da `T-007`.
+
+
+## Resposta à reconferência (964b975) — 30/12/2026 — T-006 — Antigravity
+
+- Data, tarefa e parecer revisado: 30/12/2026 — `T-006` — resposta à reconferência do Codex (`codex/t-006-independent-review`, `7b44aa0`) sobre `964b975`.
+- Subagentes reais acionados em paralelo:
+  - **Backend Engineer (`fbe7f766-a9a7-4786-8723-c8b8b0686c7c`):** `services/study/` e `services/knowledge/`.
+  - **DevOps Engineer (`9709a6e7-8f90-4cd2-9e42-c575f7ed774c`):** `.github/workflows/ci.yml`.
+  - **Browser (`c3d09f01-184d-4f85-9108-40f35fd19de4`):** teste ponta a ponta na interface web.
+- Correções implementadas:
+  1. **Migração incremental `AUTH` → `PRIVATE` (`services/study/`):** criado `services/study/migrations/002_auth_to_private.sql` e controle transacional `schema_migrations` com `pg_advisory_lock(748290)` em `services/study/src/server.ts`, convertendo `AUTH` → `PRIVATE`, atualizando `sessions_mode_check` e preservando usuários, coleções e sessões `DEMO`.
+  2. **Desacoplamento e serialização em Knowledge (`services/knowledge/`):** criado `services/knowledge/src/db.py` (`pg_advisory_lock(748291)` em `apply_migrations`); `src/api/app.py` aplica migração apenas no `lifespan` (não no import); `src/worker/main.py` importa apenas `src.db` e só confere prontidão (`check_health()`) sem disputar DDL.
+  3. **Renovação delegada transacional (`services/study/src/store.ts` e `app.ts`):** `PgStudyStore.authorizeCollection` executa inserção em `demo_interactions` e `UPDATE sessions ... WHERE revoked_at IS NULL AND expires_at > NOW() RETURNING expires_at` na mesma transação (`ROLLBACK` se expirada/revogada); `renewDemoSession` verifica `rowCount > 0` retornando `Date | null`.
+  4. **CI e `T005-I6` (`.github/workflows/ci.yml`):** `integration-compose` aguarda `topology_ready` do worker, falha explicitamente se faltar qualquer uma das 2 DLQs ou 5 bindings no RabbitMQ, e testa o upgrade incremental `AUTH` → `PRIVATE` do Study em banco isolado.
+- Evidências reais executadas após as edições:
+  - **Unitários e contratos:** `services/study` (`npm run typecheck` OK, `npm test` — **8/8 passaram**); `services/knowledge` (`unittest` — **9/9 passaram**); `contracts/Test-Contracts.ps1` (exit `0`).
+  - **Cenário 1 — Instalação limpa (`gaplab-t006-clean`, `GATEWAY_PORT=18082`):** 7/7 containers ativos/saudáveis; `schema_migrations` (`001_init.sql`, `002_auth_to_private.sql`); `sessions_mode_check` (`DEMO`, `PRIVATE`); `knowledge_db` com 4 tabelas; `knowledge-worker` aguardou esquema e logou `topology_ready`; `rabbitmqctl list_bindings` com os 5 bindings e 2 DLQs.
+  - **Teste de navegador (`http://localhost:18082/`, subagente `browser` `c3d09f01-184d-4f85-9108-40f35fd19de4`):** `Iniciar demonstração` (`POST /study/v1/demo-sessions` `201`) → exibiu `"Sessão de demonstração ativa (expira após 24h de inatividade)."` + JSON `DEMO`; `Encerrar sessão` (`DELETE /study/v1/session` `204`) → exibiu `"Sessão encerrada."` e limpou o JSON.
+  - **Cenário 2 — Atualização a partir de `40ade2a` (`gaplab-t006-upgrade`, `GATEWAY_PORT=18083`):** aplicado `001_init.sql` de `40ade2a` (`DEMO`/`AUTH`) + inseridos usuário `upgrade@example.com`, coleção `Colecao Anterior 40ade2a`, sessão `AUTH` e sessão `DEMO`; após subir novo `study-api` sem `-v` e reiniciar `study-api` 2x, `002_auth_to_private.sql` foi aplicada, sessão `AUTH` foi convertida para `PRIVATE`, `DEMO` preservada, `login` (`200` `PRIVATE`), `listCollections` (`200` retornando `Colecao Anterior 40ade2a`) e `register` novo (`201` `PRIVATE`).
+  - Ambos os ambientes descartáveis limpos com `down -v` sem afetar volumes existentes.
+- Estado: pronto para reconferência final do OpenAI Codex e aceite de Gustavo. Sem merge e sem início da `T-007`.

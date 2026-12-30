@@ -3,7 +3,7 @@ import os
 import time
 import pika
 
-from src.api.app import PgKnowledgeStore
+from src.db import PgKnowledgeStore
 
 
 def assert_topology(channel: pika.adapters.blocking_connection.BlockingChannel) -> None:
@@ -23,9 +23,8 @@ def assert_topology(channel: pika.adapters.blocking_connection.BlockingChannel) 
 
 
 def ensure_schema_ready(store: PgKnowledgeStore) -> None:
-    store.apply_migrations()
     if not store.check_health():
-        raise RuntimeError("Esquema do Knowledge DB incompleto após migração")
+        raise RuntimeError("Esquema do Knowledge DB ainda não está pronto")
 
 
 def main() -> None:

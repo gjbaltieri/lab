@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { after, before, describe, it } from 'node:test';
 import { createStudyHandler } from '../src/app.ts';
-import { DEMO_TTL_MS } from '../src/auth.ts';
+import { DEMO_TTL_MS, hashSessionToken } from '../src/auth.ts';
 import { InMemoryStudyStore, PUBLIC_DEMO_COLLECTION_ID } from '../src/store.ts';
 
 const ORIGIN = 'http://localhost:8080';
@@ -305,5 +305,52 @@ describe('Study API — T-006 (Fundação, isolamento e autenticação)', () => 
     );
     assert.equal(authB.status, 403);
     assert.equal((await authB.json()).code, 'FORBIDDEN');
+  });
+
+  it('atividade apenas via Knowledge (USER em t0+23h) mantém sessão válida em t0+25h', async () => {
+    const t0 = nowMs;
+    const startRes = await fetch(`${baseUrl}/study/v1/demo-sessions`, {
+      method: 'POST',
+      headers: { Origin: ORIGIN },
+    });
+    assert.equal(startRes.status, 201);
+    const cookiePair = (startRes.headers.get('set-cookie') ?? '').split(';')[0];
+    const token = cookiePair.split('=')[1];
+
+    // Avança para t0 + 23h e interage apenas via canal interno (Knowledge -> Study) com USER
+    nowMs = t0 + 23 * 60 * 60 * 1000;
+    const authRes = await fetch(
+      `${baseUrl}/study/v1/internal/collections/${PUBLIC_DEMO_COLLECTION_ID}/authorization`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${INTERNAL_TOKEN}`,
+          'X-Delegated-Session': token,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ action: 'READ', activity: 'USER', interactionId: randomUUID() }),
+      },
+    );
+    assert.equal(authRes.status, 200);
+    const authBody = await authRes.json();
+    assert.equal(authBody.expiresAt, new Date(nowMs + DEMO_TTL_MS).toISOString());
+
+    // Avança para t0 + 25h: sessão continua válida sem ter chamado GET /session antes
+    nowMs = t0 + 25 * 60 * 60 * 1000;
+    const sessionRes = await fetch(`${baseUrl}/study/v1/session`, {
+      headers: { Cookie: cookiePair },
+    });
+    assert.equal(sessionRes.status, 200);
+    assert.equal((await sessionRes.json()).mode, 'DEMO');
+  });
+
+  it('renewDemoSession retorna null se a sessão já expirou ou foi revogada', async () => {
+    const expiredSession = await store.createSession('DEMO', hashSessionToken('expired-token'), null);
+    nowMs += DEMO_TTL_MS + 1000;
+    assert.equal(await store.renewDemoSession(expiredSession.id), null);
+
+    const revokedSession = await store.createSession('DEMO', hashSessionToken('revoked-token'), null);
+    await store.revokeSession(revokedSession.id);
+    assert.equal(await store.renewDemoSession(revokedSession.id), null);
   });
 });

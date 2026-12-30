@@ -258,6 +258,12 @@ export function createStudyHandler(config: StudyAppConfig) {
       if (method === 'GET' && path === '/study/v1/session') {
         if (session.mode === 'DEMO') {
           const renewedExpiresAt = await config.store.renewDemoSession(session.id);
+          if (!renewedExpiresAt) {
+            sendError(res, 401, 'SESSION_EXPIRED', 'Sessão expirada', correlationId, false, {
+              'Set-Cookie': buildClearSessionCookie(config.cookieSecure),
+            });
+            return;
+          }
           sendJson(
             res,
             200,
@@ -283,16 +289,22 @@ export function createStudyHandler(config: StudyAppConfig) {
 
       // GET /study/v1/collections
       if (method === 'GET' && path === '/study/v1/collections') {
-        const items = await config.store.listCollections(session);
         const extraHeaders: Record<string, string | string[]> = {};
         if (session.mode === 'DEMO') {
-          await config.store.renewDemoSession(session.id);
+          const renewedExpiresAt = await config.store.renewDemoSession(session.id);
+          if (!renewedExpiresAt) {
+            sendError(res, 401, 'SESSION_EXPIRED', 'Sessão expirada', correlationId, false, {
+              'Set-Cookie': buildClearSessionCookie(config.cookieSecure),
+            });
+            return;
+          }
           extraHeaders['Set-Cookie'] = buildSessionCookie(
             sessionToken,
             Math.floor(DEMO_TTL_MS / 1000),
             config.cookieSecure,
           );
         }
+        const items = await config.store.listCollections(session);
         sendJson(
           res,
           200,

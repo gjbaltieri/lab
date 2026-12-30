@@ -1,130 +1,28 @@
+from contextlib import asynccontextmanager
 import hmac
 import os
 import uuid
-from dataclasses import dataclass
-from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import Any, Literal
 
 import httpx
 import pika
-import psycopg
 from fastapi import FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-SourceStatus = Literal["READY", "PENDING", "PROCESSING", "FAILED", "DELETING", "DELETED"]
+from src.db import (
+    InMemoryKnowledgeStore,
+    InMemorySourceRecord,
+    KnowledgeStore,
+    PgKnowledgeStore,
+    SourceStatus,
+)
 
 
 class SourcePayload(BaseModel):
     materialId: uuid.UUID
     versionId: uuid.UUID
     chunkId: uuid.UUID
-
-
-class KnowledgeStore(Protocol):
-    def check_health(self) -> bool: ...
-    def validate_source(self, collection_id: str, material_id: str, version_id: str, chunk_id: str) -> Literal["READY", "NOT_READY", "NOT_FOUND"]: ...
-
-
-@dataclass
-class InMemorySourceRecord:
-    collection_id: str
-    material_id: str
-    version_id: str
-    chunk_id: str
-    material_status: SourceStatus
-    version_status: SourceStatus
-
-
-class InMemoryKnowledgeStore:
-    def __init__(self) -> None:
-        self.records: list[InMemorySourceRecord] = []
-
-    def check_health(self) -> bool:
-        return True
-
-    def validate_source(
-        self, collection_id: str, material_id: str, version_id: str, chunk_id: str
-    ) -> Literal["READY", "NOT_READY", "NOT_FOUND"]:
-        for rec in self.records:
-            if (
-                rec.collection_id == collection_id
-                and rec.material_id == material_id
-                and rec.version_id == version_id
-                and rec.chunk_id == chunk_id
-            ):
-                if rec.material_status in ("DELETING", "DELETED") or rec.version_status in ("DELETING", "DELETED"):
-                    return "NOT_FOUND"
-                if rec.material_status == "READY" and rec.version_status == "READY":
-                    return "READY"
-                return "NOT_READY"
-        return "NOT_FOUND"
-
-
-MIGRATION_FILE = Path(__file__).resolve().parents[2] / "migrations" / "001_init.sql"
-REQUIRED_TABLES = ["materials", "material_versions", "chunks", "outbox_events"]
-
-
-class PgKnowledgeStore:
-    def __init__(self, database_url: str) -> None:
-        self.database_url = database_url
-
-    def apply_migrations(self) -> None:
-        sql = MIGRATION_FILE.read_text(encoding="utf-8")
-        with psycopg.connect(self.database_url) as conn:
-            with conn.cursor() as cur:
-                cur.execute(sql)
-
-    def check_health(self) -> bool:
-        with psycopg.connect(self.database_url) as conn:
-            with conn.cursor() as cur:
-                cur.execute("SELECT 1")
-                if cur.fetchone() is None:
-                    return False
-                cur.execute("SELECT 1 FROM pg_extension WHERE extname = 'vector'")
-                if cur.fetchone() is None:
-                    return False
-                cur.execute(
-                    """
-                    SELECT COUNT(*)
-                    FROM information_schema.tables
-                    WHERE table_schema = 'public'
-                      AND table_name = ANY(%s)
-                    """,
-                    (REQUIRED_TABLES,),
-                )
-                row = cur.fetchone()
-                if not row or row[0] != len(REQUIRED_TABLES):
-                    return False
-        return True
-
-    def validate_source(
-        self, collection_id: str, material_id: str, version_id: str, chunk_id: str
-    ) -> Literal["READY", "NOT_READY", "NOT_FOUND"]:
-        with psycopg.connect(self.database_url) as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    SELECT m.status, mv.status
-                    FROM materials m
-                    JOIN material_versions mv ON mv.material_id = m.id
-                    JOIN chunks c ON c.version_id = mv.id
-                    WHERE m.collection_id = %s
-                      AND m.id = %s
-                      AND mv.id = %s
-                      AND c.id = %s
-                    """,
-                    (collection_id, material_id, version_id, chunk_id),
-                )
-                row = cur.fetchone()
-                if not row:
-                    return "NOT_FOUND"
-                mat_status, ver_status = row[0], row[1]
-                if mat_status in ("DELETING", "DELETED") or ver_status in ("DELETING", "DELETED"):
-                    return "NOT_FOUND"
-                if mat_status == "READY" and ver_status == "READY":
-                    return "READY"
-                return "NOT_READY"
 
 
 def check_rabbitmq_health(rabbitmq_url: str) -> bool:
@@ -191,17 +89,23 @@ def create_knowledge_app(
     db_url = os.environ.get("DATABASE_URL", "")
     mq_url = os.environ.get("RABBITMQ_URL", "")
 
+    pg_store: PgKnowledgeStore | None = None
     if store is None:
         if not db_url:
             raise RuntimeError("DATABASE_URL é obrigatório")
         pg_store = PgKnowledgeStore(db_url)
-        pg_store.apply_migrations()
         resolved_store: KnowledgeStore = pg_store
     else:
         resolved_store = store
     resolved_broker_check = broker_health_fn or (lambda: check_rabbitmq_health(mq_url))
 
-    app = FastAPI(title="GapLab Knowledge API", version="1.0.0")
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        if pg_store is not None:
+            pg_store.apply_migrations()
+        yield
+
+    app = FastAPI(title="GapLab Knowledge API", version="1.0.0", lifespan=lifespan)
 
     @app.get("/knowledge/v1/health")
     def health(request: Request) -> JSONResponse:
