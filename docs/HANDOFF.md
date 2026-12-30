@@ -128,3 +128,20 @@ Os seis pararam diante do bloqueio, sem edições ou elevação. Nenhum consegui
   2. Isolamento `read-only` (bloqueio efetivo de gravação) não comprovado em runtime.
   3. Execução via `codex exec` no Windows indisponível até normalização do `app runtime provisioning service`.
   4. Atualização necessária dos TOMLs para perfis com escrita quando a Fase 1 for aprovada.
+
+
+---
+
+## Entrega — 30/12/2026 — T-003 — Consolidação de decisões iniciais
+
+- Data, tarefa e agente autor: 30/12/2026 — `T-003` (Fase 0) — Consolidação pelo Antigravity após aprovação explícita de Gustavo.
+- Branch e commit-base: `gemini/t-003-decisions`, base `c54b0e6` (`main`).
+- Estado: decisões registradas e documentos atualizados na branch `gemini/t-003-decisions`; aguardando revisão independente e autorização humana de merge na `main`.
+- Mudanças realizadas e arquivos:
+  - `docs/DECISIONS.md`: aprovadas `D-004` a `D-009` e criadas/aprovadas `D-010` a `D-014`.
+  - `docs/REQUIREMENTS.md`: atualizados `RF-02`, `RF-07`, `RF-08`, `RF-09`, `RF-10`, `RF-11`, limites e pendências.
+  - `docs/DOMAIN.md`: atualizadas regras de autorização, PDF misto, revisão até 30 dias (`America/Sao_Paulo`/UTC), exclusão multiversão + dados derivados e retenção de 24h.
+  - `docs/TEST_PLAN.md`: atualizados `CT-02`, `CT-08`, `CT-09`, `CT-10`, `CT-12` e `CT-15`.
+  - `docs/TASKS.md`: atualizados estados de `T-001` (`IN_REVIEW`), `T-002` (`IN_REVIEW`) e `T-003` (`DONE`).
+  - `docs/CHANGELOG.md` e `docs/HANDOFF.md`: registro da versão `0.2` e deste handoff.
+- Riscos, pendências e custo: orçamento R$ 0 e Fase 0 mantidos; `T-004` (análise de hospedagem e cotas) permanece como próximo passo antes da Fase 1.

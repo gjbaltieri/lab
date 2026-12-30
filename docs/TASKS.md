@@ -5,9 +5,9 @@ Estados: `TODO`, `IN_PROGRESS`, `IN_REVIEW`, `BLOCKED`, `DONE`. A reserva deve s
 
 | ID | Fase | Tarefa | Responsável sugerido | Depende de | Estado |
 | --- | --- | --- | --- | --- | --- |
-| T-001 | 0 | Revisar produto, requisitos e escopo sem editar código | Gemini | — | TODO |
-| T-002 | 0 | Revisão independente de domínio, arquitetura, testes e custo | Codex | T-001 entregue | TODO |
-| T-003 | 0 | Consolidar propostas e aprovar decisões iniciais | Gustavo | T-001, T-002 | TODO |
+| T-001 | 0 | Revisar produto, requisitos e escopo sem editar código | Gemini | — | IN_REVIEW |
+| T-002 | 0 | Revisão independente de domínio, arquitetura, testes e custo | Codex | T-001 entregue | IN_REVIEW |
+| T-003 | 0 | Consolidar propostas e aprovar decisões iniciais | Gustavo | T-001, T-002 | DONE |
 | T-004 | 0 | Analisar opções de hospedagem, cotas e plano de teste | Gemini ou Codex | T-003 | TODO |
 | T-005 | 1 | Propor estrutura de código e contratos versionados | Codex | Aprovação fase 1 | TODO |
 | T-006 | 1 | Ambiente local e CI; isolamento e autenticação | A definir | T-005 aprovado | TODO |
