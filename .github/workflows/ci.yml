@@ -139,7 +139,9 @@ jobs:
       - name: Verificar upgrade incremental de Study (AUTH -> PRIVATE)
         run: |
           docker compose -p gaplab-ci -f infra/local/docker-compose.yml exec -T postgres \
-            psql -U gaplab_admin -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS study_upgrade_test; CREATE DATABASE study_upgrade_test;"
+            psql -U gaplab_admin -d postgres -v ON_ERROR_STOP=1 \
+              -c "DROP DATABASE IF EXISTS study_upgrade_test;" \
+              -c "CREATE DATABASE study_upgrade_test;"
           sed "s/CHECK (mode IN ('DEMO', 'PRIVATE'))/CHECK (mode IN ('DEMO', 'AUTH'))/" services/study/migrations/001_init.sql | \
             docker compose -p gaplab-ci -f infra/local/docker-compose.yml exec -T postgres \
             psql -U gaplab_admin -d study_upgrade_test -v ON_ERROR_STOP=1
