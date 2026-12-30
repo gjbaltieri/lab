@@ -1,5 +1,65 @@
 # T-006 — Revisão independente da fundação local
 
+## Reconferência de 964b975 — 30/12/2026
+
+**Pedir ajustes antes do aceite.** Comparei [964b975](https://github.com/gjbaltieri/lab/commit/964b975d100fc245d63e2c6200c0cfbe0cbcec3f) com o pai `40ade2a`. A instalação nova e a atualização com dados existentes têm resultados diferentes.
+
+### Bloqueante reproduzido — atualização de Study
+
+Em `services/study/migrations/001_init.sql:9–12`, a lista de modos permitidos mudou de DEMO/AUTH para DEMO/PRIVATE dentro de `CREATE TABLE IF NOT EXISTS`. O servidor executa apenas esse arquivo (`services/study/src/server.ts:23–24`). Se a tabela já existir, a restrição antiga permanece. Cadastro e login passam a criar sessões PRIVATE (`services/study/src/app.ts:141,169`) e a gravação falha. No cadastro, a criação do usuário precede a da sessão.
+
+**Reprodução independente.** Em PostgreSQL 16 descartável, sem rede ou volumes do projeto, apliquei em um esquema vazio o SQL de 964b975 e inseri uma sessão sintética PRIVATE com sucesso. Em outro esquema, apliquei primeiro o SQL de 40ade2a e depois o de 964b975. A consulta a `pg_get_constraintdef` confirmou DEMO/AUTH. A mesma inserção falhou em `sessions_mode_check`. O teste reproduz a falha de persistência, sem chamar o login HTTP.
+
+**Correção esperada.** Adicionar e executar uma migração incremental e transacional para atualizar a restrição e converter as sessões AUTH ou invalidá-las explicitamente. Preservar usuários, coleções e sessões DEMO válidas. Testar instalação limpa, atualização com registros antigos, reinício repetido, login e listagem da coleção anterior sem apagar volumes.
+
+### Ressalvas importantes
+
+Os três riscos abaixo decorrem da leitura de `964b975`. Os critérios são verificações propostas para a próxima entrega. Não reproduzi falhas de concorrência, interrupções entre gravações ou falhas da CI remota.
+
+#### R1 — Inicialização do Knowledge
+
+**Evidência.** Em `services/knowledge/src/worker/main.py:6`, o worker importa `PgKnowledgeStore` do módulo HTTP. Com `DATABASE_URL` definida, o módulo cria a aplicação e aplica a migração durante a importação (`services/knowledge/src/api/app.py:198,279–280`). Isso ocorre antes do tratamento de falhas do worker. Depois, `ensure_schema_ready` reaplica o SQL a cada ciclo bem-sucedido de 30 segundos (`main.py:25–26,39–50`).
+
+**Risco.** A API e o worker podem tentar criar os mesmos objetos em paralelo. Se o banco estiver indisponível na importação, o processo pode encerrar antes da primeira tentativa de recuperação.
+
+**Critérios de aceite**
+
+- Importar o módulo de persistência sem abrir conexão nem alterar o esquema. Serializar a migração e demonstrar que dois ciclos normais do worker não repetem o SQL de criação.
+- Iniciar API e worker juntos com banco vazio e repetir com volume existente. Confirmar a extensão vector e as quatro tabelas antes de sinalizar prontidão.
+- Atrasar a disponibilidade do banco e confirmar recuperação automática, sem sinalizar saúde prematuramente. Registrar a chegada do worker a `topology_ready`.
+
+#### R2 — Renovação delegada da sessão DEMO
+
+**Evidência.** O teste de GET direto em t+23h e t+25h passou com renovação do cookie. No fluxo delegado, `services/study/src/store.ts:373–385` usa duas chamadas independentes a `pool.query`. Primeiro grava a interação com `ON CONFLICT DO NOTHING`. Só atualiza o prazo quando a inserção cria uma linha. O UPDATE filtra apenas pelo identificador. A renovação direta também retorna o prazo calculado sem conferir quantas linhas atualizou (`store.ts:302–308`).
+
+**Risco.** Se a segunda gravação falhar, a repetição com o mesmo identificador pode ignorar uma renovação ainda pendente. Uma revogação concorrente também pode resultar na comunicação de um prazo indevido.
+
+**Critérios de aceite**
+
+- Gravar a interação e renovar em uma transação. Injetar falha entre as operações e repetir com o mesmo identificador. Confirmar uma única renovação efetiva, inclusive com requisições duplicadas em paralelo.
+- Nos dois fluxos, confirmar na gravação que a sessão é DEMO, está válida e não foi revogada. Se nenhuma linha for atualizada, não anunciar novo prazo. Atividade de fundo não deve prorrogar a sessão.
+- Com relógio controlado, executar somente uma interação de usuário via Knowledge em t+23h. Verificar o cookie do cliente e o prazo persistido, depois confirmar acesso em t+25h. Repetir sem atividade e confirmar expiração.
+
+#### R3 — Cobertura da CI e pendência T005-I6
+
+**Evidência.** A CI usa `npm ci` e Compose. Em `.github/workflows/ci.yml:76,141`, a espera cobre PostgreSQL, RabbitMQ e as duas APIs. O comando `rabbitmqctl list_bindings` imprime as ligações sem comparar o resultado com o contrato. Study declara quatro eventos em `services/study/src/server.ts:33–47`. O worker declara a rota de comando em `services/knowledge/src/worker/main.py:9–22`. O verificador estático não compara respostas HTTP reais e o OpenAPI ainda não descreve cadastro e login.
+
+**Risco.** A CI pode passar com o worker indisponível, uma rota ausente ou uma fila de mensagens rejeitadas (DLQ) mal configurada. Uma instalação limpa também deixa escapar o bloqueante de atualização descrito acima.
+
+**Critérios de aceite**
+
+- Aguardar com limite de tempo a prontidão do worker. Verificar `ProcessDocument.v1` em `knowledge.process.v1` e os quatro eventos em `study.materials.v1` — `DocumentReady.v1`, `DocumentFailed.v1`, `EmbeddingStatusChanged.v1` e `DocumentDeleted.v1`.
+- Em ambiente isolado, comprovar roteamento para cada fila e destino de rejeição sem reenfileiramento na respectiva `.dlq`. Demonstrar que o job falha com worker ausente, ligação removida ou DLQ incorreta.
+- Cobrir instalação limpa e atualização do Study a partir de `40ade2a`. Completar a descrição de cadastro e login, resolver referências dos esquemas e confrontar códigos e corpos reais de sucesso e erro com o OpenAPI.
+
+### Correções confirmadas e limites
+
+- Rota da demo, modo PRIVATE, nomes de campos de coleção e tratamento de JSON inválido ajustados. O checkout do Gemini mostrou `i/lf w/lf attr/text eol=lf`. Com GATEWAY_PORT=18081 sem sobrescrever PUBLIC_ORIGIN, o Compose resolveu as duas origens para `http://localhost:18081`.
+- No worktree limpo de 964b975, passaram `./contracts/Test-Contracts.ps1`, typecheck de Study e Web, `node --test services/study/tests/study.test.ts` (6/6) e `python -B -m unittest discover -s tests` no ambiente virtual de Knowledge (8/8). `git diff --check` passou no incremento e contra a main.
+- Não repeti a subida completa, o build web, a CI remota ou o teste de navegador. Os resultados da subida limpa do autor estão no handoff do commit revisado. Não houve alteração na implementação, merge ou início da T-007.
+
+## Parecer anterior — 34679e5 e 40ade2a
+
 30/12/2026 · Codex · `codex/t-006-independent-review` · **Pedir ajustes antes do aceite.**
 
 Revisei [34679e5](https://github.com/gjbaltieri/lab/commit/34679e51e63faab579807e3bb56eee7d07828b14) contra `d0385ac` e [40ade2a](https://github.com/gjbaltieri/lab/commit/40ade2ae57cfa0ab656d7a99546dae7f819486c5) contra o primeiro commit. O segundo altera apenas a porta publicada no Compose, o exemplo de ambiente e o handoff. As quatro falhas abaixo continuam na ponta da branch.

@@ -405,3 +405,11 @@ Sem validação integral de OpenAPI, simulação de relógio em serviço ou inte
 Bloqueantes mantidos nos dois commits — migração de Knowledge ausente na inicialização, incompatibilidades com OpenAPI, renovação incompleta da demo e script de inicialização incompatível com checkout CRLF. A porta configurável do segundo commit também exige alinhar a origem pública.
 
 Contratos estáticos e dez testes unitários passaram. No ambiente já ativo, isolamento cruzado e bloqueio de rotas internas confirmados. Saúde de Knowledge retornou 200 sem as tabelas necessárias. Sem subida limpa, CI remota, merge ou início da T-007. Aguardar correções do Gemini e nova conferência.
+
+## Reconferência — 30/12/2026 — T-006 — Codex
+
+**Pedir ajustes em `964b975d100fc245d63e2c6200c0cfbe0cbcec3f`.** A [revisão atualizada](reviews/T-006-independent-review.md) registra uma regressão reproduzida em PostgreSQL 16 descartável. A instalação nova aceita PRIVATE, mas a atualização a partir de `40ade2a` mantém a restrição DEMO/AUTH e rejeita novas sessões privadas. Solicito migração incremental sem perda de dados e teste de atualização com volume anterior.
+
+Passaram os 14 testes unitários, typechecks e verificações estáticas. Porta e origem derivadas e LF confirmados. Sem nova subida completa ou CI remota. T-006 segue em revisão.
+
+O relatório detalha três ressalvas importantes identificadas por inspeção. Para a próxima conferência, apresentar evidências de recuperação do Knowledge com banco atrasado (R1), renovação atômica da demo com repetição após falha e cookie válido via Knowledge (R2) e CI que detecte falhas de roteamento, DLQs e divergências de contrato (R3). Esses cenários ainda não foram executados pelo revisor.
