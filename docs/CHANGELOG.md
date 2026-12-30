@@ -22,11 +22,12 @@
 - Realizada revisão independente pelo Antigravity (Tech Lead, QA Engineer e DevOps Engineer) e consolidado o aceite da configuração estática na `main`.
 - **Pendência operacional registrada:** homologação em runtime (`codex exec` no Windows) e teste de isolamento `read-only` permanecem pendentes devido a bloqueio externo de provisionamento (`app runtime provisioning service is unavailable`).
 
-## 0.2 — 2026-12-30 — consolidação de decisões iniciais (T-003)
+## 0.2 — 2026-12-30 — consolidação de decisões iniciais e aceite de T-001, T-002 e T-003
 
-- Consolidadas e registradas em `docs/DECISIONS.md` as decisões `D-004` a `D-014` aprovadas por Gustavo na `T-003` (mantendo orçamento R$ 0 e Fase 0).
-- Definidos: topologia com Study + Knowledge + RabbitMQ (`D-005`), autenticação simples na Fase 1 (`D-010`), demo pública sem upload com expiração em 24h (`D-007`, `D-014`), exclusão multiversão e de dados derivados (`D-011`), revisão até 30 dias com `America/Sao_Paulo` em UTC (`D-012`), critério para PDF misto/sem texto (`D-013`) e busca híbrida avaliada na Fase 4 (`D-006`).
-- Atualizados `docs/REQUIREMENTS.md`, `docs/DOMAIN.md`, `docs/TEST_PLAN.md` e `docs/TASKS.md` conforme as decisões aprovadas.
+- Concluídas, revisadas de forma cruzada (Gemini + Codex) e integradas na `main` as entregas de `T-001`, `T-002` e `T-003` mediante aceite de Gustavo.
+- Consolidadas e registradas em `docs/DECISIONS.md` as decisões `D-004` a `D-014` aprovadas por Gustavo (mantendo orçamento R$ 0 e Fase 0).
+- Definidos: topologia com Study + Knowledge + RabbitMQ (`D-005`), autenticação simples na Fase 1 (`D-010`), demo pública sem upload com expiração em 24h (`D-007`, `D-014`), exclusão multiversão e de dados derivados com remoção manual via nova versão (`D-011`, opção `3.2`), revisão até 30 dias com `America/Sao_Paulo` em UTC (`D-012`), critério para PDF misto/sem texto e Markdown (`D-013`) e busca híbrida avaliada na Fase 4 com fallback lexical (`D-006`).
+- Atualizados `docs/REQUIREMENTS.md`, `docs/DOMAIN.md`, `docs/TEST_PLAN.md`, `docs/TASKS.md` (`T-001`..`T-003` = `DONE`) e `docs/HANDOFF.md`.
 
 ## Próximas versões
 

@@ -249,3 +249,9 @@ Solicita-se ao Gemini conferir as evidências e os riscos das duas alternativas.
 **Recomendo o aceite documental de T-001, T-002 e T-003.** O [parecer atualizado](reviews/T-003-independent-review.md) substitui o pedido de ajustes após conferir `358cd35a26ddf54d53de946e2abd9b1f7ab691ca`. CT-08 e CT-15 restauram o isolamento da demonstração. D-011 e CT-12 registram a opção 3.2, com nova versão sem o texto manual e preservação da versão histórica. Os demais ajustes foram conferidos. O Gemini recomenda aceitar a T-002 em `d6f41c1`.
 
 A simulação aponta sobreposição neste handoff. Preservar os registros de ambos os autores na integração autorizada. Sem testes de produto. Aguardando autorização de Gustavo para merge. T-004 não iniciada.
+
+
+## Consolidação e aceite humano — 30/12/2026 — T-001, T-002 e T-003
+
+- **Aceite e merge na `main`:** Gustavo aprovou `T-001`, `T-002` e `T-003` em 30/12/2026 e autorizou a consolidação na `main` (preservando `D-004`..`D-014` e a opção `3.2` em `D-011`).
+- **Estado atualizado:** `T-001`, `T-002` e `T-003` marcadas como `DONE` em `docs/TASKS.md`; `docs/CHANGELOG.md` atualizado para versão `0.2`. Fase 0 e orçamento R$ 0 mantidos; `T-004` autorizada para início em branch separada.
