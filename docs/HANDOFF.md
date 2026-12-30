@@ -466,3 +466,11 @@ Sem validação integral de OpenAPI, simulação de relógio em serviço ou inte
   - **Local (`gaplab-ci-local`, `GATEWAY_PORT=18084`):** executadas todas as etapas do job `integration-compose` (`DROP DATABASE` + `CREATE DATABASE`, simulação `AUTH` → `002_auth_to_private.sql` → `migrated_mode=PRIVATE`, `knowledge-worker` `topology_ready=OK`, RabbitMQ `2` DLQs e `5` bindings `OK`, limpeza `down -v`).
   - **GitHub Actions remoto (commit `126e6e5`, run [`52856411275`](https://github.com/gjbaltieri/lab/actions/runs/52856411275)):** `completed / success` em todos os 5 jobs (`contracts`, `study-api`, `knowledge-api`, `web` e `integration-compose`).
 - Estado: pronto para reconferência final e aceite de Gustavo. Sem merge e sem início da `T-007`.
+
+## T-006 — Conferência independente da CI pelo Codex
+
+**Bloqueante de 8cdbb85 resolvido.** A separação dos dois argumentos `psql -c` já estava publicada em `126e6e5`. Conferi no GitHub Actions os cinco jobs e todas as etapas de integração da [correção](https://github.com/gjbaltieri/lab/actions/runs/52856411275/job/163626699085) e de [4589e00](https://github.com/gjbaltieri/lab/actions/runs/52856724954/job/163627770589). Todos passaram.
+
+Reexecutei os blocos do job em `4589e00` no projeto descartável `gaplab-check-f7d81c3939`, porta 18087. A primeira tentativa local terminou antes das verificações e a segunda retornou erro 23 do curl. No Windows, passei o script por argumento ao Bash e usei NUL para descartar o corpo das respostas. Mantive o workflow Linux intacto.
+
+A execução completa terminou com código 0. Passaram saúde dos serviços e gateway, quatro tabelas e vector, dois HTTP 403 e isolamento de CONNECT. O teste isolado converteu uma sessão AUTH em PRIVATE e aceitou nova sessão PRIVATE. O worker registrou `topology_ready`. A consulta ao RabbitMQ confirmou duas DLQs e cinco bindings. O teste verifica a topologia, sem publicar mensagens. A limpeza removeu os recursos do projeto de teste. Recomendo aceite humano da T-006. Sem merge ou início da T-007.
