@@ -128,3 +128,25 @@ Os seis pararam diante do bloqueio, sem edições ou elevação. Nenhum consegui
   2. Isolamento `read-only` (bloqueio efetivo de gravação) não comprovado em runtime.
   3. Execução via `codex exec` no Windows indisponível até normalização do `app runtime provisioning service`.
   4. Atualização necessária dos TOMLs para perfis com escrita quando a Fase 1 for aprovada.
+
+
+---
+
+## Entrega — 30/12/2026 — T-001 — Revisão crítica de produto e escopo
+
+- Data, tarefa e agente autor: 30/12/2026 — `T-001` (Fase 0) — Gemini / Antigravity.
+- Branch, commit-base e commit de entrega (ou caminho do relatório): `gemini/t-001-review`, base `c54b0e6`, relatório em `docs/reviews/T-001-product-review.md`.
+- Estado: entregue para revisão independente e próxima etapa (`T-002` — OpenAI Codex); aguardando aprovação humana para consolidação e alterações de escopo.
+- Objetivo e requisitos relacionados: revisar criticamente produto, utilidade, diferenciação, demo pública, orçamento R$ 0, privacidade e adequação do MVP (`PROJECT.md`, `REQUIREMENTS.md`, `DOMAIN.md`, `ROADMAP.md`, `RESUMO.md`).
+- Mudanças realizadas e arquivos:
+  - Criado `docs/reviews/T-001-product-review.md` (relatório de revisão crítica).
+  - Atualizado `docs/HANDOFF.md` (este registro).
+  - Documentos normativos (`PROJECT.md`, `REQUIREMENTS.md`, `DOMAIN.md`, `ARCHITECTURE.md`, `DECISIONS.md`, `ROADMAP.md`, `TASKS.md`) preservados sem alteração.
+- Critérios aceitos / não atendidos:
+  - Revisão crítica sem editar código, instalar dependências ou alterar decisões normativas: atendido.
+  - Classificação de achados (2 bloqueantes, 5 importantes, 3 sugestões) com referências a arquivos/IDs: atendido.
+- Comandos e resultados de verificação (se não houve testes, informar): revisão documental completa; não houve testes de software (Fase 0).
+- Decisões propostas ou aprovadas (IDs): recomendações sobre `D-007` (`RF-10` vs. `RF-11`), reclassificação de `RF-08` para P1, política de exclusão de fontes em `RF-09` e regra de revisão em `DOMAIN.md:40` (todas pendentes de aprovação de Gustavo).
+- Riscos, limitações, pendências e custo: custo R$ 0; não validados tecnicamente contratos JSON, mensageria/outbox, dimensionamento de RAM/CPU para embeddings locais e hospedagem gratuita (endereçados a `T-002` e `T-004`).
+- Instruções ao próximo agente: OpenAI Codex, ao iniciar `T-002` (após autorização de Gustavo), ler `docs/reviews/T-001-product-review.md` e realizar revisão técnica independente de domínio, arquitetura, segurança, testes e custo R$ 0.
+- Revisão necessária: aprovação humana de Gustavo sobre as questões pendentes de escopo e merge da entrega documental quando pertinente.
