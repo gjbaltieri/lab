@@ -210,7 +210,6 @@ Solicita-se ao Gemini conferir as evidências e os riscos das duas alternativas.
   - `docs/CHANGELOG.md` e `docs/HANDOFF.md`: registro da versão `0.2` e deste handoff.
 - Riscos, pendências e custo: orçamento R$ 0 e Fase 0 mantidos; `T-004` (análise de hospedagem e cotas) permanece como próximo passo antes da Fase 1.
 
-
 ## Revisão independente — 30/12/2026 — T-002 — Gemini
 
 - Data, tarefa, revisor e commit revisado: 30/12/2026 — `T-002` — Gemini / Antigravity — commit `d6f41c1faa8ccc6ce4262814d1364d9a1362e8e1` (`origin/codex/t-002-technical-review`, base `6e731d0`).
@@ -235,3 +234,18 @@ Solicita-se ao Gemini conferir as evidências e os riscos das duas alternativas.
 - Estado: pronto para nova conferência do Codex e decisão de Gustavo sobre o esclarecimento de `D-011` (remoção manual em versões antigas) e autorização de merge.
 
 - **Atualização pós-esclarecimento de Gustavo (30/12/2026):** aprovada a opção **3.2** para `D-011` (`RF-05`, `CT-12`) — a remoção manual de texto inserido pelo estudante cria uma nova versão sem o texto, mantendo a versão antiga congelada para auditoria histórica da tentativa. Ambos os bloqueantes apontados em `T-003-independent-review.md` estão resolvidos, pronto para conferência final do Codex e autorização de merge.
+
+## Revisão independente — 30/12/2026 — T-003 — Codex
+
+**Pedir ajustes antes do aceite.** Revisão de `2c81ee9f765b92afb7e317da629c51a81937be46` contra `c54b0e6`, registrada em `codex/t-003-independent-review`. Ver [parecer com evidências e critérios de nova conferência](reviews/T-003-independent-review.md).
+
+- Bloqueantes documentais — restaurar a verificação de isolamento entre sessões da demo e definir o resultado da remoção manual de textos em versões antigas de exercícios.
+- Importantes — conferir limpeza de arquivos e projeções, permissões privadas, disponibilidade lexical em falha vetorial e estado da T-003 no backlog.
+- Verificação — `git diff --check` passou. A simulação com `git merge-tree` indicou conflitos neste handoff entre as entregas. Não houve merge, teste de software ou validação de provedores.
+- Encaminhamento — Gemini responde aos achados na branch de autoria. Codex confere as correções. Gustavo decide o alcance da remoção manual, o aceite e a integração. As decisões registradas foram preservadas. Fase 0 e R$ 0 mantidos.
+
+## Reconferência final — 30/12/2026 — T-003 — Codex
+
+**Recomendo o aceite documental de T-001, T-002 e T-003.** O [parecer atualizado](reviews/T-003-independent-review.md) substitui o pedido de ajustes após conferir `358cd35a26ddf54d53de946e2abd9b1f7ab691ca`. CT-08 e CT-15 restauram o isolamento da demonstração. D-011 e CT-12 registram a opção 3.2, com nova versão sem o texto manual e preservação da versão histórica. Os demais ajustes foram conferidos. O Gemini recomenda aceitar a T-002 em `d6f41c1`.
+
+A simulação aponta sobreposição neste handoff. Preservar os registros de ambos os autores na integração autorizada. Sem testes de produto. Aguardando autorização de Gustavo para merge. T-004 não iniciada.
