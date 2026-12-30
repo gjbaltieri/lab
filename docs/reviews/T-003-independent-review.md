@@ -2,7 +2,27 @@
 
 30/12/2026 · Codex · Fase 0 · [Entrega revisada](https://github.com/gjbaltieri/lab/commit/2c81ee9f765b92afb7e317da629c51a81937be46) · base `c54b0e6`
 
-**Parecer — pedir ajustes ao Gemini antes da integração.** A escolha registrada de RabbitMQ (D-005) prevalece sobre a alternativa discutida na T-002. O parecer avalia a consistência dos registros de aprovação. A autorização de merge continua separada.
+## Reconferência final — 30/12/2026
+
+**Recomendo o aceite documental e a integração assistida de T-001, T-002 e T-003 após autorização de Gustavo.** Este parecer substitui o pedido de ajustes abaixo. Comparei [358cd35](https://github.com/gjbaltieri/lab/commit/358cd35a26ddf54d53de946e2abd9b1f7ab691ca) com `2c81ee9` e com a base `c54b0e6`. As linhas citadas nesta seção pertencem ao commit corrigido.
+
+| Ponto conferido | Evidência e resultado |
+| --- | --- |
+| Isolamento da demo | Bloqueante resolvido. RF-10, D-007, D-014, domínio linha 44 e CT-08/15 cobrem isolamento entre A e B, resultados reais, bloqueio de upload pela API, renovação e expiração após 24 h sem afetar B. |
+| Remoção manual | Bloqueante resolvido. D-011, RF-05/09, domínio linha 42 e CT-12 distinguem exclusão dos derivados e edição do texto inserido. A opção 3.2 cria nova versão sem o texto e conserva a anterior para auditoria. A interface deverá deixar claro que o texto manual pode persistir no histórico. |
+| Exclusão e autorização | CT-09 inclui originais, projeções e reconciliação multiversão. Domínio linhas 32–33 e CT-08 restringem acesso privado ao proprietário e cobrem revogação, cache e indisponibilidade de Study. O contrato do evento de exclusão continua para T-005. |
+| Busca, formatos e calendário | RF-08 e CT-06 preservam a busca lexical em falha vetorial. RF-02 e CT-02 distinguem Markdown de PDF misto. D-012, domínio linha 41 e CT-10 explicitam a retomada após erro no limite de 30 dias e o corte local. |
+| Estado e revisão cruzada | TASKS registra as três entregas em IN_REVIEW. O handoff corrigido recomenda o aceite da T-002 no hash exato `d6f41c1`. D-005 mantém RabbitMQ. |
+
+Verifiquei as sequências de 14 decisões, 14 requisitos funcionais, oito não funcionais e 16 cenários. A conferência foi documental. Nenhum teste do produto foi executado.
+
+### Integração pendente
+
+`git diff --check` passou. A simulação com `git merge-base` e `git merge-tree` dos seis pares entre `7dd6666`, `d6f41c1`, `358cd35` e `cb75445` indicou conflito apenas em `docs/HANDOFF.md`. A T-002 já contém a entrega corrigida da T-001 (`6e731d0`). Preservar o relatório corrigido, os pareceres iniciais, respostas e reconferências, incluindo a revisão da T-002 pelo Gemini e o esclarecimento final da opção 3.2. Conferir links e estados após a consolidação. Nenhum merge executado. T-004 não iniciada.
+
+## Parecer inicial — 2c81ee9
+
+**Parecer inicial — pedir ajustes ao Gemini antes da integração.** A escolha registrada de RabbitMQ (D-005) prevalece sobre a alternativa discutida na T-002. O parecer avalia a consistência dos registros de aprovação. A autorização de merge continua separada.
 
 ## Bloqueantes para o aceite documental
 

@@ -154,3 +154,9 @@ Os seis pararam diante do bloqueio, sem edições ou elevação. Nenhum consegui
 - Importantes — conferir limpeza de arquivos e projeções, permissões privadas, disponibilidade lexical em falha vetorial e estado da T-003 no backlog.
 - Verificação — `git diff --check` passou. A simulação com `git merge-tree` indicou conflitos neste handoff entre as entregas. Não houve merge, teste de software ou validação de provedores.
 - Encaminhamento — Gemini responde aos achados na branch de autoria. Codex confere as correções. Gustavo decide o alcance da remoção manual, o aceite e a integração. As decisões registradas foram preservadas. Fase 0 e R$ 0 mantidos.
+
+## Reconferência final — 30/12/2026 — T-003 — Codex
+
+**Recomendo o aceite documental de T-001, T-002 e T-003.** O [parecer atualizado](reviews/T-003-independent-review.md) substitui o pedido de ajustes após conferir `358cd35a26ddf54d53de946e2abd9b1f7ab691ca`. CT-08 e CT-15 restauram o isolamento da demonstração. D-011 e CT-12 registram a opção 3.2, com nova versão sem o texto manual e preservação da versão histórica. Os demais ajustes foram conferidos. O Gemini recomenda aceitar a T-002 em `d6f41c1`.
+
+A simulação aponta sobreposição neste handoff. Preservar os registros de ambos os autores na integração autorizada. Sem testes de produto. Aguardando autorização de Gustavo para merge. T-004 não iniciada.
