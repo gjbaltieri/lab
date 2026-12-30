@@ -1,0 +1,164 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Mensagens de Knowledge v1",
+  "description": "O consumidor deve verificar que aggregate.materialId e payload.materialId são iguais e que versionId pertence ao material.",
+  "$defs": {
+    "uuid": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$"
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["eventId", "type", "schemaVersion", "occurredAt", "correlationId", "aggregate", "payload"],
+  "properties": {
+    "eventId": {
+      "$ref": "#/$defs/uuid"
+    },
+    "type": {
+      "type": "string"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$"
+    },
+    "correlationId": {
+      "$ref": "#/$defs/uuid"
+    },
+    "aggregate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["materialId", "revision"],
+      "properties": {
+        "materialId": {
+          "$ref": "#/$defs/uuid"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Ordem crescente das mudanças do material, compartilhada entre suas versões."
+        }
+      }
+    },
+    "payload": {
+      "type": "object"
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "type": {
+          "const": "ProcessDocument.v1"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["materialId", "versionId"],
+          "properties": {
+            "materialId": {
+              "$ref": "#/$defs/uuid"
+            },
+            "versionId": {
+              "$ref": "#/$defs/uuid"
+            }
+          }
+        }
+      }
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "DocumentReady.v1"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["materialId", "versionId", "collectionId"],
+          "properties": {
+            "materialId": {
+              "$ref": "#/$defs/uuid"
+            },
+            "versionId": {
+              "$ref": "#/$defs/uuid"
+            },
+            "collectionId": {
+              "$ref": "#/$defs/uuid"
+            }
+          }
+        }
+      }
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "DocumentFailed.v1"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["materialId", "versionId", "errorCode"],
+          "properties": {
+            "materialId": {
+              "$ref": "#/$defs/uuid"
+            },
+            "versionId": {
+              "$ref": "#/$defs/uuid"
+            },
+            "errorCode": {
+              "enum": ["INVALID_DOCUMENT", "NO_EXTRACTABLE_TEXT", "PAGE_LIMIT_EXCEEDED", "PROCESSING_FAILED"]
+            }
+          }
+        }
+      }
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "EmbeddingStatusChanged.v1"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["materialId", "versionId", "status"],
+          "properties": {
+            "materialId": {
+              "$ref": "#/$defs/uuid"
+            },
+            "versionId": {
+              "$ref": "#/$defs/uuid"
+            },
+            "status": {
+              "enum": ["NOT_REQUESTED", "PENDING", "READY", "FAILED"]
+            }
+          }
+        }
+      }
+    },
+    {
+      "description": "Exclusão terminal de todas as versões por materialId. versionId identifica a versão corrente na exclusão e não limita o alcance do evento.",
+      "properties": {
+        "type": {
+          "const": "DocumentDeleted.v1"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["materialId", "versionId"],
+          "properties": {
+            "materialId": {
+              "$ref": "#/$defs/uuid"
+            },
+            "versionId": {
+              "$ref": "#/$defs/uuid"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

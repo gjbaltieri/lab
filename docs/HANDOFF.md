@@ -302,3 +302,30 @@ O diff `ba9fb57..2c1695e` passou em `git diff --check`. Sem testes de produto ou
 - **Aceite e merge:** Gustavo aprovou a `T-004` e encerrou a **Fase 0** em 30/12/2026, integrando `2c1695e` (`gemini/t-004-hosting-test-plan`) e `d558252` (`codex/t-004-independent-review`) na `main` com preservação integral dos registros.
 - **Estado do backlog:** `T-001`, `T-002`, `T-003` e `T-004` marcadas como `DONE` em `docs/TASKS.md`; `docs/CHANGELOG.md` atualizado para versão `0.3`.
 - **Autorização para `T-005` (Fase 1):** autorizada exclusivamente ao **OpenAI Codex** em branch separada (ex.: `codex/t-005-contracts`), para propor estrutura de código e contratos versionados (`D-004`, `D-005`, `D-010`..`D-014`, orçamento R$ 0). Nenhuma outra tarefa de implementação paralela está autorizada.
+
+## Entrega — 30/12/2026 — T-005 — Codex
+
+**IN_REVIEW.** Branch `codex/t-005-contracts`, base sincronizada com `origin/main` em `35d5477fa45b6635d6941e11aefb825ad8b93d18`. A [proposta de estrutura e contratos](../contracts/README.md) reúne OpenAPI 3.1 de Study e Knowledge, JSON Schema 2020-12 para cinco tipos RabbitMQ, exemplos e verificações estáticas. Escopo exclusivo da T-005, sem implementar serviços, ambiente, autenticação ou CI. R$ 0. T-006 não iniciada.
+
+### Validação e participação real
+
+O desktop recusou o tipo `gaplab-tech-lead`. Em `codex exec --sandbox read-only --json`, sessão `01a2c895-0418-7fa3-a230-fec786030659`, o coordenador e os seis tipos de projeto falharam ao iniciar o shell com `app runtime provisioning service is unavailable`. Os IDs locais dessa sessão foram `/root/lead`, `/root/arch`, `/root/back`, `/root/front`, `/root/ops` e `/root/qa`. Nenhum deles produziu artefatos. Os TOMLs ainda indicam Fase 0 e somente leitura. Não foram alterados.
+
+Na sessão desktop, o coordenador delegou via `spawn_agent` aos tipos nativos disponíveis, apontando cada um ao perfil compartilhado de `agents/`. Estes IDs pertencem à sessão desktop, distinta da verificação CLI.
+
+| Papel | Tipo e ID real | Contribuição consolidada |
+| --- | --- | --- |
+| Tech Lead | `default` · `/root/lead` | Validou leitura e base, distribuiu responsabilidades e definiu sequência e critérios. O coordenador executou as delegações. |
+| Software Architect | `architect` · `/root/architecture` | Árvore proposta, limites de dados, autorização sem ciclo, revisão do agregado e compatibilidade de esquemas fechados. |
+| Backend Engineer | `backend` · `/root/backend` | Escreveu esquema e exemplos RabbitMQ. Propôs respostas de upload, autorização e idempotência incorporadas ao HTTP. |
+| Frontend Engineer | `frontend` · `/root/frontend` | Conferiu fluxos e OpenAPI. A segunda leitura levou a incluir detalhe da tentativa, edição pelo autor, assunto e restrições condicionais de fonte e PDF. |
+| DevOps Engineer | `default` · `/root/operations` | Avaliou execução local, isolamento, outbox, ACK e filas com DLQ própria. |
+| QA Engineer | `code-review` · `/root/qa` | Detectou descrição de segurança com tipo inválido. Confirmou correção e recomendou revisão externa. |
+
+Backend, Frontend e DevOps trabalharam em paralelo após o desenho inicial. Frontend e QA conferiram os contratos em paralelo. Codex consolidou o OpenAPI, a documentação e o verificador. Para resolver a granularidade de exclusão, a proposta usa um evento terminal por material, com a versão corrente como contexto, sem restringir a remoção a essa versão (D-011).
+
+### Verificação e próximos passos
+
+`./contracts/Test-Contracts.ps1` no PowerShell 7.7 verificou 22 operações, quatro exemplos HTTP válidos e quatro inválidos, cinco exemplos de mensagens válidos e 30 variações inválidas. O verificador é parcial. Não houve validação integral da especificação OpenAPI, execução dos serviços, integração com RabbitMQ/PostgreSQL ou testes de produto. Sem instalação de dependências.
+
+**Revisão solicitada ao Antigravity.** Conferir o diff da branch contra a base, executar o verificador e avaliar D-004 a D-014 e CT-01 a CT-16. Priorizar autorização delegada, isolamento da demo, reenvio após edição, exclusão multiversão, campos de autoria e compatibilidade de versões. Registrar achados e limites por arquivo e linha. Aguardar aceite de Gustavo antes de merge ou T-006.

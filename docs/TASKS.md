@@ -9,7 +9,7 @@ Estados: `TODO`, `IN_PROGRESS`, `IN_REVIEW`, `BLOCKED`, `DONE`. A reserva deve s
 | T-002 | 0 | Revisão independente de domínio, arquitetura, testes e custo | Codex | T-001 entregue | DONE |
 | T-003 | 0 | Consolidar propostas e aprovar decisões iniciais | Gustavo | T-001, T-002 | DONE |
 | T-004 | 0 | Analisar opções de hospedagem, cotas e plano de teste | Gemini ou Codex | T-003 | DONE |
-| T-005 | 1 | Propor estrutura de código e contratos versionados | Codex | Aprovação fase 1 | TODO |
+| T-005 | 1 | [Propor estrutura de código e contratos versionados](../contracts/README.md) | Codex | Aprovação fase 1 | IN_REVIEW |
 | T-006 | 1 | Ambiente local e CI; isolamento e autenticação | A definir | T-005 aprovado | TODO |
 | T-007 | 2 | Upload, processamento e busca lexical | A definir | T-006 | TODO |
 | T-008 | 3 | Exercícios, tentativas e revisão | A definir | T-006, T-007 | TODO |

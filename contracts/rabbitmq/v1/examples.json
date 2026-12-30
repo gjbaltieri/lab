@@ -1,0 +1,80 @@
+[
+  {
+    "eventId": "00000000-0000-4000-8000-000000000001",
+    "type": "ProcessDocument.v1",
+    "schemaVersion": 1,
+    "occurredAt": "2026-12-30T15:00:00Z",
+    "correlationId": "00000000-0000-4000-8000-000000000011",
+    "aggregate": {
+      "materialId": "00000000-0000-4000-8000-000000000006",
+      "revision": 1
+    },
+    "payload": {
+      "materialId": "00000000-0000-4000-8000-000000000006",
+      "versionId": "00000000-0000-4000-8000-000000000008"
+    }
+  },
+  {
+    "eventId": "00000000-0000-4000-8000-000000000002",
+    "type": "DocumentReady.v1",
+    "schemaVersion": 1,
+    "occurredAt": "2026-12-30T15:00:01Z",
+    "correlationId": "00000000-0000-4000-8000-000000000011",
+    "aggregate": {
+      "materialId": "00000000-0000-4000-8000-000000000006",
+      "revision": 2
+    },
+    "payload": {
+      "materialId": "00000000-0000-4000-8000-000000000006",
+      "versionId": "00000000-0000-4000-8000-000000000008",
+      "collectionId": "00000000-0000-4000-8000-000000000010"
+    }
+  },
+  {
+    "eventId": "00000000-0000-4000-8000-000000000003",
+    "type": "DocumentFailed.v1",
+    "schemaVersion": 1,
+    "occurredAt": "2026-12-30T15:00:02Z",
+    "correlationId": "00000000-0000-4000-8000-000000000012",
+    "aggregate": {
+      "materialId": "00000000-0000-4000-8000-000000000007",
+      "revision": 2
+    },
+    "payload": {
+      "materialId": "00000000-0000-4000-8000-000000000007",
+      "versionId": "00000000-0000-4000-8000-000000000009",
+      "errorCode": "NO_EXTRACTABLE_TEXT"
+    }
+  },
+  {
+    "eventId": "00000000-0000-4000-8000-000000000004",
+    "type": "EmbeddingStatusChanged.v1",
+    "schemaVersion": 1,
+    "occurredAt": "2026-12-30T15:00:03Z",
+    "correlationId": "00000000-0000-4000-8000-000000000011",
+    "aggregate": {
+      "materialId": "00000000-0000-4000-8000-000000000006",
+      "revision": 3
+    },
+    "payload": {
+      "materialId": "00000000-0000-4000-8000-000000000006",
+      "versionId": "00000000-0000-4000-8000-000000000008",
+      "status": "READY"
+    }
+  },
+  {
+    "eventId": "00000000-0000-4000-8000-000000000005",
+    "type": "DocumentDeleted.v1",
+    "schemaVersion": 1,
+    "occurredAt": "2026-12-30T15:00:04Z",
+    "correlationId": "00000000-0000-4000-8000-000000000013",
+    "aggregate": {
+      "materialId": "00000000-0000-4000-8000-000000000006",
+      "revision": 4
+    },
+    "payload": {
+      "materialId": "00000000-0000-4000-8000-000000000006",
+      "versionId": "00000000-0000-4000-8000-000000000008"
+    }
+  }
+]

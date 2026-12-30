@@ -1,0 +1,606 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "GapLab — Study",
+    "version": "1.0.0",
+    "description": "Proposta T-005. IDs opacos. Datas e horas em UTC. Limites de campos propostos para revisão."
+  },
+  "servers": [{"url":"/study/v1"}],
+  "security": [{"session":[]}],
+  "paths": {
+    "/demo-sessions": {
+      "post": {
+        "operationId": "startDemo",
+        "summary": "Cria sessão isolada de demonstração",
+        "responses": {
+          "201": {
+            "description": "Criado",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Session"}}},
+            "headers": {
+              "Set-Cookie": {
+                "required": true,
+                "description": "gaplab_session com HttpOnly, SameSite e Secure em HTTPS",
+                "schema": {"type":"string","minLength":1,"maxLength":4096}
+              }
+            }
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "security": []
+      }
+    },
+    "/session": {
+      "get": {
+        "operationId": "getSession",
+        "summary": "Consulta sessão e sua validade",
+        "responses": {
+          "200": {
+            "description": "Sucesso",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Session"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        }
+      },
+      "delete": {
+        "operationId": "endSession",
+        "summary": "Invalida a sessão atual",
+        "responses": {
+          "204": {"description":"Sem conteúdo"},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        }
+      }
+    },
+    "/collections": {
+      "get": {
+        "operationId": "listCollections",
+        "summary": "Lista coleções autorizadas",
+        "responses": {
+          "200": {
+            "description": "Sucesso",
+            "content": {"application/json":{"schema":{"type":"array","items":{"$ref":"#/components/schemas/Collection"}}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        }
+      },
+      "post": {
+        "operationId": "createCollection",
+        "summary": "Cria coleção privada do estudante autenticado",
+        "responses": {
+          "201": {
+            "description": "Criado",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Collection"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name"],
+                "properties": {"name":{"type":"string","minLength":1,"maxLength":120}}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/collections/{collectionId}/authorization": {
+      "post": {
+        "operationId": "authorizeCollection",
+        "summary": "Somente Knowledge. Retorna 204 se a ação for permitida",
+        "responses": {
+          "204": {"description":"Sem conteúdo"},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "parameters": [{"in":"path","name":"collectionId","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "security": [{"service":[]}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["action"],
+                "properties": {"action":{"type":"string","enum":["READ","UPLOAD","DELETE"]}}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/collections/{collectionId}/exercises": {
+      "get": {
+        "operationId": "listExercises",
+        "summary": "Lista questões sem gabarito",
+        "responses": {
+          "200": {
+            "description": "Sucesso",
+            "content": {"application/json":{"schema":{"type":"array","items":{"$ref":"#/components/schemas/Exercise"}}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "parameters": [{"in":"path","name":"collectionId","required":true,"schema":{"type":"string","format":"uuid"}}]
+      },
+      "post": {
+        "operationId": "createExercise",
+        "summary": "Cria questão de resposta textual",
+        "responses": {
+          "201": {
+            "description": "Criado",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Exercise"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "parameters": [{"in":"path","name":"collectionId","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExerciseInput"}}}}
+      }
+    },
+    "/collections/{collectionId}/exercises/{exerciseId}/versions": {
+      "post": {
+        "operationId": "createExerciseVersion",
+        "summary": "Cria versão sem alterar tentativas anteriores",
+        "responses": {
+          "201": {
+            "description": "Criado",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Exercise"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "parameters": [
+          {"in":"path","name":"collectionId","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"in":"path","name":"exerciseId","required":true,"schema":{"type":"string","format":"uuid"}}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["previousVersionId","exercise"],
+                "properties": {
+                  "previousVersionId": {"type":"string","format":"uuid"},
+                  "exercise": {"$ref":"#/components/schemas/ExerciseInput"}
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/collections/{collectionId}/exercises/{exerciseId}/attempts": {
+      "post": {
+        "operationId": "submitAttempt",
+        "summary": "Registra uma tentativa e agenda a revisão uma única vez",
+        "responses": {
+          "200": {
+            "description": "Sucesso",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Feedback"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "parameters": [
+          {"in":"path","name":"collectionId","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"in":"path","name":"exerciseId","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"Idempotency-Key","in":"header","required":true,"schema":{"type":"string","format":"uuid"}}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["exerciseVersionId","response"],
+                "properties": {
+                  "exerciseVersionId": {"type":"string","format":"uuid"},
+                  "response": {"type":"string","minLength":1,"maxLength":1000}
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/collections/{collectionId}/attempts": {
+      "get": {
+        "operationId": "listAttempts",
+        "summary": "Histórico do estudante ou da sessão de demonstração",
+        "responses": {
+          "200": {
+            "description": "Sucesso",
+            "content": {"application/json":{"schema":{"type":"array","items":{"$ref":"#/components/schemas/Attempt"}}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "parameters": [
+          {"in":"path","name":"collectionId","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"exerciseId","in":"query","schema":{"type":"string","format":"uuid"},"required":false}
+        ]
+      }
+    },
+    "/collections/{collectionId}/exercises/{exerciseId}/versions/{exerciseVersionId}": {
+      "get": {
+        "operationId": "getExerciseVersion",
+        "summary": "Recupera questão histórica autorizada, sem gabarito",
+        "responses": {
+          "200": {
+            "description": "Sucesso",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Exercise"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "parameters": [
+          {"in":"path","name":"collectionId","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"in":"path","name":"exerciseId","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"in":"path","name":"exerciseVersionId","required":true,"schema":{"type":"string","format":"uuid"}}
+        ]
+      }
+    },
+    "/collections/{collectionId}/reviews": {
+      "get": {
+        "operationId": "listReviews",
+        "summary": "Lista revisões do estudante, inclusive futuras",
+        "responses": {
+          "200": {
+            "description": "Sucesso",
+            "content": {"application/json":{"schema":{"type":"array","items":{"$ref":"#/components/schemas/Review"}}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "parameters": [{"in":"path","name":"collectionId","required":true,"schema":{"type":"string","format":"uuid"}}]
+      }
+    },
+    "/collections/{collectionId}/progress": {
+      "get": {
+        "operationId": "getProgress",
+        "summary": "Acompanhamento por assunto, incluindo os ainda não avaliados",
+        "responses": {
+          "200": {
+            "description": "Sucesso",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["topic","attemptCount","correctCount","pendingCount"],
+                    "properties": {
+                      "topic": {"type":"string","minLength":1,"maxLength":120},
+                      "attemptCount": {"type":"integer","minimum":0},
+                      "correctCount": {"type":"integer","minimum":0},
+                      "pendingCount": {"type":"integer","minimum":0}
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "parameters": [{"in":"path","name":"collectionId","required":true,"schema":{"type":"string","format":"uuid"}}]
+      }
+    },
+    "/collections/{collectionId}/attempts/{attemptId}": {
+      "get": {
+        "operationId": "getAttempt",
+        "summary": "Reabre a própria correção com a versão respondida",
+        "responses": {
+          "200": {
+            "description": "Sucesso",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Feedback"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "parameters": [
+          {"in":"path","name":"collectionId","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"in":"path","name":"attemptId","required":true,"schema":{"type":"string","format":"uuid"}}
+        ]
+      }
+    },
+    "/collections/{collectionId}/exercises/{exerciseId}/edit": {
+      "get": {
+        "operationId": "getExerciseForEdit",
+        "summary": "Somente o autor privado pode recuperar o conteúdo para edição",
+        "responses": {
+          "200": {
+            "description": "Sucesso",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["exerciseVersionId","exercise"],
+                  "properties": {
+                    "exerciseVersionId": {"type":"string","format":"uuid"},
+                    "exercise": {"$ref":"#/components/schemas/ExerciseInput"}
+                  }
+                }
+              }
+            }
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "parameters": [
+          {"in":"path","name":"collectionId","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"in":"path","name":"exerciseId","required":true,"schema":{"type":"string","format":"uuid"}}
+        ]
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "session": {"type":"apiKey","in":"cookie","name":"gaplab_session"},
+      "service": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Credencial interna de Knowledge com contexto delegado verificável da sessão. Nunca enviada ao navegador."
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code","message","correlationId","retryable"],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "INVALID_REQUEST",
+              "UNAUTHENTICATED",
+              "SESSION_EXPIRED",
+              "FORBIDDEN",
+              "NOT_FOUND",
+              "IDEMPOTENCY_CONFLICT",
+              "VERSION_CONFLICT",
+              "NOT_READY",
+              "TOO_LARGE",
+              "UNSUPPORTED_MEDIA",
+              "INVALID_FILE",
+              "QUOTA_EXCEEDED",
+              "UNAVAILABLE",
+              "INTERNAL_ERROR"
+            ]
+          },
+          "message": {"type":"string","minLength":1,"maxLength":500},
+          "correlationId": {"type":"string","format":"uuid"},
+          "retryable": {"type":"boolean"}
+        }
+      },
+      "Source": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["materialId","versionId","chunkId"],
+        "properties": {
+          "materialId": {"type":"string","format":"uuid"},
+          "versionId": {"type":"string","format":"uuid"},
+          "chunkId": {"type":"string","format":"uuid"}
+        }
+      },
+      "Session": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["mode","expiresAt"],
+        "properties": {
+          "mode": {"type":"string","enum":["PRIVATE","DEMO"]},
+          "expiresAt": {"type":"string","format":"date-time","pattern":"Z$"}
+        }
+      },
+      "Collection": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["collectionId","name","visibility"],
+        "properties": {
+          "collectionId": {"type":"string","format":"uuid"},
+          "name": {"type":"string","minLength":1,"maxLength":120},
+          "visibility": {"type":"string","enum":["PRIVATE","PUBLIC"]}
+        }
+      },
+      "Exercise": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["exerciseId","exerciseVersionId","prompt","sourceStatus","topic"],
+        "properties": {
+          "exerciseId": {"type":"string","format":"uuid"},
+          "exerciseVersionId": {"type":"string","format":"uuid"},
+          "prompt": {"type":"string","minLength":1,"maxLength":4000},
+          "source": {"$ref":"#/components/schemas/Source"},
+          "sourceStatus": {"type":"string","enum":["NONE","AVAILABLE","UNAVAILABLE"]},
+          "topic": {"type":"string","minLength":1,"maxLength":120}
+        },
+        "oneOf": [
+          {"properties":{"sourceStatus":{"const":"AVAILABLE"}},"required":["source"]},
+          {
+            "properties": {"sourceStatus":{"type":"string","enum":["NONE","UNAVAILABLE"]}},
+            "not": {"required":["source"]}
+          }
+        ]
+      },
+      "ExerciseInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["prompt","answer","explanation","topic"],
+        "properties": {
+          "prompt": {"type":"string","minLength":1,"maxLength":4000},
+          "answer": {"type":"string","minLength":1,"maxLength":1000},
+          "explanation": {"type":"string","minLength":1,"maxLength":4000},
+          "source": {"$ref":"#/components/schemas/Source"},
+          "topic": {"type":"string","minLength":1,"maxLength":120}
+        }
+      },
+      "Attempt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["attemptId","exerciseId","exerciseVersionId","correct","submittedAt","nextReviewDate","response"],
+        "properties": {
+          "attemptId": {"type":"string","format":"uuid"},
+          "exerciseId": {"type":"string","format":"uuid"},
+          "exerciseVersionId": {"type":"string","format":"uuid"},
+          "correct": {"type":"boolean"},
+          "submittedAt": {"type":"string","format":"date-time","pattern":"Z$"},
+          "nextReviewDate": {"type":"string","format":"date"},
+          "response": {"type":"string","minLength":1,"maxLength":1000}
+        }
+      },
+      "Review": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["exercise","dueDate","lastCorrect","errorCount"],
+        "properties": {
+          "exercise": {"$ref":"#/components/schemas/Exercise"},
+          "dueDate": {"type":"string","format":"date"},
+          "lastCorrect": {"type":"boolean"},
+          "errorCount": {"type":"integer","minimum":0}
+        }
+      },
+      "Feedback": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["attempt","answer","explanation","exercise"],
+        "properties": {
+          "attempt": {"$ref":"#/components/schemas/Attempt"},
+          "answer": {"type":"string","minLength":1,"maxLength":1000},
+          "explanation": {"type":"string","minLength":1,"maxLength":4000},
+          "exercise": {"$ref":"#/components/schemas/Exercise"}
+        }
+      }
+    },
+    "responses": {
+      "Error400": {
+        "description": "Entrada inválida",
+        "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+      },
+      "Error401": {
+        "description": "Sessão ausente ou expirada ou credencial inválida",
+        "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+      },
+      "Error403": {
+        "description": "Operação proibida",
+        "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+      },
+      "Error404": {
+        "description": "Recurso indisponível ou fora do escopo",
+        "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+      },
+      "Error429": {
+        "description": "Cota esgotada",
+        "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+      },
+      "Error500": {
+        "description": "Falha interna",
+        "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+      },
+      "Error503": {
+        "description": "Dependência indisponível",
+        "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+      },
+      "Error409": {
+        "description": "Conflito de estado, versão ou idempotência",
+        "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+      }
+    }
+  }
+}
