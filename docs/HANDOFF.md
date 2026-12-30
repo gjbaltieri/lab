@@ -145,3 +145,12 @@ Os seis pararam diante do bloqueio, sem edições ou elevação. Nenhum consegui
   - `docs/TASKS.md`: atualizados estados de `T-001` (`IN_REVIEW`), `T-002` (`IN_REVIEW`) e `T-003` (`DONE`).
   - `docs/CHANGELOG.md` e `docs/HANDOFF.md`: registro da versão `0.2` e deste handoff.
 - Riscos, pendências e custo: orçamento R$ 0 e Fase 0 mantidos; `T-004` (análise de hospedagem e cotas) permanece como próximo passo antes da Fase 1.
+
+## Revisão independente — 30/12/2026 — T-003 — Codex
+
+**Pedir ajustes antes do aceite.** Revisão de `2c81ee9f765b92afb7e317da629c51a81937be46` contra `c54b0e6`, registrada em `codex/t-003-independent-review`. Ver [parecer com evidências e critérios de nova conferência](reviews/T-003-independent-review.md).
+
+- Bloqueantes documentais — restaurar a verificação de isolamento entre sessões da demo e definir o resultado da remoção manual de textos em versões antigas de exercícios.
+- Importantes — conferir limpeza de arquivos e projeções, permissões privadas, disponibilidade lexical em falha vetorial e estado da T-003 no backlog.
+- Verificação — `git diff --check` passou. A simulação com `git merge-tree` indicou conflitos neste handoff entre as entregas. Não houve merge, teste de software ou validação de provedores.
+- Encaminhamento — Gemini responde aos achados na branch de autoria. Codex confere as correções. Gustavo decide o alcance da remoção manual, o aceite e a integração. As decisões registradas foram preservadas. Fase 0 e R$ 0 mantidos.
