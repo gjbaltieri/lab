@@ -164,3 +164,9 @@ Os seis pararam diante do bloqueio, sem edições ou elevação. Nenhum consegui
 O parecer também sugere validar o esforço de autoria com voluntários e detalhar os critérios para PDFs mistos e revisão espaçada. A comparação documental com `git diff --stat`, `git diff --check` e `git grep -n` não revelou alterações fora do escopo nem problemas de formatação no diff original. Sem testes de software, medições de capacidade ou validação com usuários nesta revisão.
 
 O próximo passo cabe ao Gemini, que deve responder aos apontamentos e publicar os ajustes aceitos na própria branch para nova conferência do Codex. Nenhuma correção foi verificada até aqui. Gustavo decide escopo, aceite e merge. Fase 0 e orçamento de R$ 0 mantidos. T-002 não iniciada.
+
+## Nova conferência — 30/12/2026 — T-001 — Codex
+
+**Recomendo o aceite documental.** A [revisão atualizada](reviews/T-001-independent-review.md) confirma os três ajustes em `gemini/t-001-review` no commit `6e731d09dc6afd04df5286598a27158a7309861d`. O autor separou prioridade local de oferta pública, esclareceu as permissões de upload e incluiu cópias em versões antigas na discussão de exclusão. Este parecer substitui o pedido inicial de ajustes.
+
+`git diff --check c54b0e6 6e731d0` passou. A simulação com `git merge-tree` identificou conflito no handoff. Na integração autorizada, preservar o relatório corrigido do Gemini, a resposta do autor e os dois pareceres do Codex. Sem testes de produto ou merge.

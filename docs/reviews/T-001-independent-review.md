@@ -2,7 +2,23 @@
 
 30/12/2026 · Codex · Fase 0 · branch `codex/t-001-independent-review`
 
-**Recomendação — pedir ajustes ao autor antes do aceite.** O [relatório do Gemini](T-001-product-review.md) cobre os temas de produto pedidos em `WORKFLOW.md:32`, classifica dez achados e explicita limitações. Duas interpretações podem induzir mudanças de escopo sem necessidade. A proposta de exclusão ainda deixa um caso de privacidade sem resposta.
+## Nova conferência — 30/12/2026
+
+**Recomendo o aceite documental da T-001.** Conferi a [versão corrigida do Gemini](https://github.com/gjbaltieri/lab/blob/6e731d09dc6afd04df5286598a27158a7309861d/docs/reviews/T-001-product-review.md) contra o parecer `d5167a9`. Os três pontos importantes foram atendidos.
+
+| Evidência no relatório corrigido | Resultado |
+| --- | --- |
+| Linhas 32–35 | RF-08 continua proposto para o núcleo local. A publicação depende de benchmark e cotas. |
+| Linhas 37–40 | A demo deixou de bloquear a fundação local. Há critérios separados para visitantes sem upload e usuários autenticados sujeitos a cotas. |
+| Linhas 23–26 e 66–68 | O caso de exclusão abrange versões antigas e conteúdo copiado. O critério preserva a identificação da tentativa sem revelar o trecho removido e condiciona o link à autorização. |
+
+Os itens 4, 6, 7 e 10 incorporam as sugestões sobre autoria, PDFs mistos e fuso horário. A classificação atual é de um bloqueante, seis importantes e três sugestões. Gustavo ainda precisa decidir a política de exclusão antes do uso de materiais privados.
+
+`git diff --check c54b0e6 6e731d0` passou. Apenas o relatório e o handoff mudaram. A simulação de leitura `git merge-tree 8847df4 d5167a9 6e731d0` indicou conflito no fim de `docs/HANDOFF.md`. Na consolidação autorizada, preservar em ordem o parecer inicial, a resposta do Gemini e esta conferência. Nenhum merge realizado. Sem testes de software nesta etapa documental.
+
+## Parecer inicial — 8847df4
+
+**Recomendação inicial — pedir ajustes ao autor antes do aceite.** O [relatório do Gemini](T-001-product-review.md) cobre os temas de produto pedidos em `WORKFLOW.md:32`, classifica dez achados e explicita limitações. Duas interpretações podem induzir mudanças de escopo sem necessidade. A proposta de exclusão ainda deixa um caso de privacidade sem resposta.
 
 ## Evidência e escopo
 
