@@ -29,7 +29,7 @@ jobs:
       - name: Instalar, checar tipos e testar Study API
         working-directory: services/study
         run: |
-          npm ci || npm install
+          npm ci
           npm run typecheck
           npm test
 
@@ -61,6 +61,84 @@ jobs:
       - name: Instalar, checar tipos e buildar Web
         working-directory: apps/web
         run: |
-          npm ci || npm install
+          npm ci
           npm run typecheck
           npm run build
+
+  integration-compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Subir stack Compose
+        run: docker compose -p gaplab-ci -f infra/local/docker-compose.yml up -d --build
+      - name: Aguardar healthchecks
+        run: |
+          for svc in postgres rabbitmq study-api knowledge-api; do
+            cid=$(docker compose -p gaplab-ci -f infra/local/docker-compose.yml ps -q "$svc")
+            for i in $(seq 1 30); do
+              status=$(docker inspect --format '{{.State.Health.Status}}' "$cid")
+              if [ "$status" = "healthy" ]; then
+                echo "$svc healthy"
+                break
+              fi
+              if [ "$i" -eq 30 ]; then
+                echo "$svc não ficou healthy (status=$status)"
+                docker compose -p gaplab-ci -f infra/local/docker-compose.yml logs "$svc"
+                exit 1
+              fi
+              sleep 2
+            done
+          done
+          for i in $(seq 1 15); do
+            if curl -fsS http://localhost:8080/study/v1/health >/dev/null && curl -fsS http://localhost:8080/knowledge/v1/health >/dev/null; then
+              echo "gateway pronto"
+              break
+            fi
+            if [ "$i" -eq 15 ]; then
+              echo "gateway não respondeu a tempo"
+              docker compose -p gaplab-ci -f infra/local/docker-compose.yml logs gateway
+              exit 1
+            fi
+            sleep 2
+          done
+      - name: Verificar tabelas e extensão vector em knowledge_db
+        run: |
+          for tbl in materials material_versions chunks outbox_events; do
+            exists=$(docker compose -p gaplab-ci -f infra/local/docker-compose.yml exec -T postgres \
+              psql -U gaplab_admin -d knowledge_db -Atc "SELECT to_regclass('public.${tbl}') IS NOT NULL;")
+            if [ "$exists" != "t" ]; then
+              echo "Tabela ausente em knowledge_db: $tbl"
+              exit 1
+            fi
+          done
+          ext=$(docker compose -p gaplab-ci -f infra/local/docker-compose.yml exec -T postgres \
+            psql -U gaplab_admin -d knowledge_db -Atc "SELECT COUNT(*) FROM pg_extension WHERE extname = 'vector';")
+          if [ "$ext" != "1" ]; then
+            echo "Extensão vector não encontrada em knowledge_db"
+            exit 1
+          fi
+      - name: Verificar bloqueio 403 nos endpoints internos
+        run: |
+          code_study=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/study/v1/internal/)
+          code_knowledge=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/knowledge/v1/internal/)
+          echo "study internal=$code_study knowledge internal=$code_knowledge"
+          [ "$code_study" = "403" ] && [ "$code_knowledge" = "403" ]
+      - name: Verificar CONNECT cruzado negado no PostgreSQL
+        run: |
+          if docker compose -p gaplab-ci -f infra/local/docker-compose.yml exec -T -e PGPASSWORD=dev_only_study_pass_change_me postgres \
+            psql -U study_user -d knowledge_db -c "SELECT 1;" >/dev/null 2>&1; then
+            echo "ERRO: study_user conseguiu conectar em knowledge_db"
+            exit 1
+          fi
+          if docker compose -p gaplab-ci -f infra/local/docker-compose.yml exec -T -e PGPASSWORD=dev_only_knowledge_pass_change_me postgres \
+            psql -U knowledge_user -d study_db -c "SELECT 1;" >/dev/null 2>&1; then
+            echo "ERRO: knowledge_user conseguiu conectar em study_db"
+            exit 1
+          fi
+          echo "Isolamento de CONNECT cruzado verificado"
+      - name: Verificar bindings no RabbitMQ
+        run: |
+          docker compose -p gaplab-ci -f infra/local/docker-compose.yml exec -T rabbitmq rabbitmqctl list_bindings
+      - name: Derrubar stack Compose
+        if: always()
+        run: docker compose -p gaplab-ci -f infra/local/docker-compose.yml down -v

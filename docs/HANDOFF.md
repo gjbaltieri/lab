@@ -405,3 +405,32 @@ Sem validação integral de OpenAPI, simulação de relógio em serviço ou inte
   - **Isolamento de bancos (`D-004`):** `psql -U study_user -d knowledge_db` e `psql -U knowledge_user -d study_db` falharam com `FATAL: permission denied for database` (`exit=2`); `pgvector` (`vector`) confirmado em `knowledge_db`.
   - **Fluxo real de sessão/CSRF/persistência:** `startDemo` sem `Origin` (`403`), com `Origin` (`201`), `getSession` (`200`), `endSession` (`204` + `Set-Cookie: gaplab_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`), reuso (`401`), `register` (`201`), `createCollection` (`201`), `restart study-api` sem `-v` seguido de `login` (`200`) e `listCollections` (`200`) preservando a coleção criada.
   - Limpeza final concluída com `docker compose -p gaplab-smoke down -v`.
+
+
+## Resposta à revisão independente — 30/12/2026 — T-006 — Antigravity
+
+- Data, tarefa e parecer revisado: 30/12/2026 — `T-006` — resposta aos 4 bloqueantes e 3 importantes de `codex/t-006-independent-review` (`docs/reviews/T-006-independent-review.md`).
+- Subagentes reais acionados em paralelo:
+  - **Backend Engineer (`e408ce5c-98d4-4e24-8d06-0be4f4a69951`):** `services/study/` e `services/knowledge/`.
+  - **Frontend Engineer (`9bdc6335-3398-4875-9ef6-94740ec51931`):** `apps/web/`.
+  - **DevOps Engineer (`f4f73435-fa04-41b3-8e8a-946e1672efbb`):** `.gitattributes`, `infra/local/` e `.github/workflows/ci.yml`.
+- Correções aplicadas (preservando contratos da `T-005`, orçamento R$ 0 e escopo `T-006`):
+  1. **Bloqueante 1 (Knowledge esquema/health):** `services/knowledge/src/api/app.py` e `src/worker/main.py` agora aplicam `migrations/001_init.sql` na inicialização (com falha explícita) e `PgKnowledgeStore.check_health()` verifica `SELECT 1`, extensão `vector` e as 4 tabelas (`materials`, `material_versions`, `chunks`, `outbox_events`).
+  2. **Bloqueante 2 (Alinhamento Study/SPA ao OpenAPI v1):** rota `/study/v1/demo-sessions`, `Session.mode = 'DEMO' | 'PRIVATE'`, `Collection` com `collectionId` e `name`, códigos `Error` exatos do enum OpenAPI (`INVALID_REQUEST`, `UNAUTHENTICATED`, `SESSION_EXPIRED`, `FORBIDDEN`, `NOT_FOUND`, `UNAVAILABLE`, etc.) e `JSON.parse` inválido retornando `400 INVALID_REQUEST`.
+  3. **Bloqueante 3 (Renovação da demo `D-014` / `CT-15`):** `GET /study/v1/session` e `GET /study/v1/collections` renovam `expiresAt = now + 24h` no servidor e reenviam `Set-Cookie` com `Max-Age=86400`; sessões expiradas/revogadas retornam `401 SESSION_EXPIRED` com `Max-Age=0`.
+  4. **Bloqueante 4 (LF em `.sh` no Windows):** `.gitattributes` criado com `*.sh text eol=lf` e `infra/local/postgres/01-init-dbs.sh` renormalizado para LF (`i/lf w/lf`).
+  5. **Importante 1 (`PUBLIC_ORIGIN` vs `GATEWAY_PORT`):** `docker-compose.yml` deriva `PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:${GATEWAY_PORT:-8080}}`.
+  6. **Importante 2 (Bindings RabbitMQ `T005-I6`):** `services/study/src/server.ts` vincula `study.materials.v1` a `knowledge.events` para `DocumentReady.v1`, `DocumentFailed.v1`, `EmbeddingStatusChanged.v1` e `DocumentDeleted.v1`.
+  7. **Importante 3 (CI reprodutível):** `.github/workflows/ci.yml` usa estritamente `npm ci` e adiciona o job `integration-compose`.
+- Verificações e regressão executadas após as correções:
+  - `services/study`: `npm run typecheck` OK; `npm test` — **6/6 testes passaram** (incluindo regressão `t0 -> t+23h -> t+25h`, `BACKGROUND`, `USER` idempotente, `endSession` + reuso `401 SESSION_EXPIRED`, `400 INVALID_REQUEST`).
+  - `services/knowledge`: `.venv\Scripts\python.exe -m unittest discover -s tests -p "test_*.py" -v` — **8/8 testes passaram** (incluindo `503 UNAVAILABLE` em esquema ausente).
+  - `apps/web`: `npm run typecheck` e `npm run build` OK.
+  - **Docker Compose isolado (`gaplab-t006-retest`, volumes novos, `GATEWAY_PORT=18081` sem sobrescrever `PUBLIC_ORIGIN`):**
+    - 7/7 containers ativos (`postgres`, `rabbitmq`, `study-api`, `knowledge-api`, `gateway` `healthy`).
+    - `knowledge_db` com 4 tabelas (`chunks`, `material_versions`, `materials`, `outbox_events`) + `vector`; `study_db` com 4 tabelas (`collections`, `demo_interactions`, `sessions`, `users`).
+    - `rabbitmqctl list_bindings`: confirmadas todas as ligações de `knowledge.commands` (`ProcessDocument.v1`) e `knowledge.events` (`DocumentReady.v1`, `DocumentFailed.v1`, `EmbeddingStatusChanged.v1`, `DocumentDeleted.v1`).
+    - `POST /study/v1/demo-sessions` com `Origin: http://localhost:8080` → `403`; com `Origin: http://localhost:18081` → `201`; `GET /session` → `200` com `Set-Cookie` `Max-Age=86400`; `DELETE /session` → `204` (`Max-Age=0`); reuso → `401 SESSION_EXPIRED`; `register` → `201` (`PRIVATE`); `createCollection` (`name`) → `201` (`collectionId`, `name`).
+    - `validateSource` contra PostgreSQL real → `404 NOT_FOUND`.
+    - Limpeza concluída com `docker compose -p gaplab-t006-retest down -v` (volumes existentes preservados).
+- Estado: pronto para reconferência do OpenAI Codex e aceite de Gustavo. Sem merge e sem início da `T-007`.

@@ -44,7 +44,7 @@ services:
       DATABASE_URL: postgres://${STUDY_DB_USER:-study_user}:${STUDY_DB_PASSWORD:-dev_only_study_pass_change_me}@postgres:5432/${STUDY_DB_NAME:-study_db}
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-gaplab_mq}:${RABBITMQ_PASSWORD:-dev_only_mq_pass_change_me}@rabbitmq:5672
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-dev_only_internal_service_token_change_me}
-      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:8080}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:${GATEWAY_PORT:-8080}}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
     depends_on:
       postgres:
@@ -69,7 +69,7 @@ services:
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-gaplab_mq}:${RABBITMQ_PASSWORD:-dev_only_mq_pass_change_me}@rabbitmq:5672
       STUDY_INTERNAL_URL: http://study-api:3001/study/v1
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-dev_only_internal_service_token_change_me}
-      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:8080}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:${GATEWAY_PORT:-8080}}
       PRIVATE_STORAGE_DIR: /var/lib/gaplab/storage
     volumes:
       - knowledge_storage:/var/lib/gaplab/storage

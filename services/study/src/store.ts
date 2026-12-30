@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import { AUTH_TTL_MS, DEMO_TTL_MS } from './auth.ts';
 
-export type SessionMode = 'DEMO' | 'AUTH';
+export type SessionMode = 'DEMO' | 'PRIVATE';
 export type CollectionVisibility = 'PUBLIC' | 'PRIVATE';
 export type CollectionAction = 'READ' | 'UPLOAD' | 'DELETE';
 export type ActivityKind = 'USER' | 'BACKGROUND';
@@ -31,7 +31,7 @@ export interface CollectionRecord {
 
 export interface AuthorizationResult {
   allowed: boolean;
-  reason?: 'EXPIRED' | 'NOT_FOUND' | 'FORBIDDEN';
+  reason?: 'EXPIRED' | 'UNAUTHENTICATED' | 'NOT_FOUND' | 'FORBIDDEN';
   ownerId?: string;
   expiresAt?: string;
 }
@@ -45,6 +45,7 @@ export interface StudyStore {
   findUserByEmail(email: string): Promise<UserRecord | null>;
   createSession(mode: SessionMode, tokenHash: string, userId: string | null): Promise<SessionRecord>;
   findActiveSession(tokenHash: string): Promise<{ session: SessionRecord | null; expired: boolean }>;
+  renewDemoSession(sessionId: string): Promise<Date>;
   revokeSession(sessionId: string): Promise<void>;
   purgeExpiredDemoSessions(): Promise<number>;
   listCollections(session: SessionRecord): Promise<CollectionRecord[]>;
@@ -111,13 +112,24 @@ export class InMemoryStudyStore implements StudyStore {
 
   async findActiveSession(tokenHash: string): Promise<{ session: SessionRecord | null; expired: boolean }> {
     const session = this.sessions.get(tokenHash);
-    if (!session || session.revokedAt) {
+    if (!session) {
       return { session: null, expired: false };
     }
-    if (session.expiresAt.getTime() <= this.nowFn()) {
+    if (session.revokedAt || session.expiresAt.getTime() <= this.nowFn()) {
       return { session: null, expired: true };
     }
     return { session, expired: false };
+  }
+
+  async renewDemoSession(sessionId: string): Promise<Date> {
+    const nextExp = new Date(this.nowFn() + DEMO_TTL_MS);
+    for (const s of this.sessions.values()) {
+      if (s.id === sessionId && s.mode === 'DEMO' && !s.revokedAt) {
+        s.expiresAt = nextExp;
+        return nextExp;
+      }
+    }
+    return nextExp;
   }
 
   async revokeSession(sessionId: string): Promise<void> {
@@ -145,7 +157,7 @@ export class InMemoryStudyStore implements StudyStore {
     for (const col of this.collections.values()) {
       if (col.visibility === 'PUBLIC') {
         result.push(col);
-      } else if (session.mode === 'AUTH' && session.userId === col.ownerId) {
+      } else if (session.mode === 'PRIVATE' && session.userId === col.ownerId) {
         result.push(col);
       }
     }
@@ -172,7 +184,7 @@ export class InMemoryStudyStore implements StudyStore {
   }): Promise<AuthorizationResult> {
     const { session, expired } = await this.findActiveSession(params.tokenHash);
     if (!session) {
-      return { allowed: false, reason: expired ? 'EXPIRED' : 'FORBIDDEN' };
+      return { allowed: false, reason: expired ? 'EXPIRED' : 'UNAUTHENTICATED' };
     }
     const col = this.collections.get(params.collectionId);
     if (!col) {
@@ -195,7 +207,7 @@ export class InMemoryStudyStore implements StudyStore {
         expiresAt: session.expiresAt.toISOString(),
       };
     }
-    // AUTH session
+    // PRIVATE session
     const isOwner = session.userId === col.ownerId;
     if (col.visibility === 'PUBLIC') {
       if (params.action !== 'READ') {
@@ -269,7 +281,7 @@ export class PgStudyStore implements StudyStore {
     );
     if (res.rowCount === 0) return { session: null, expired: false };
     const row = res.rows[0];
-    if (row.revoked_at) return { session: null, expired: false };
+    if (row.revoked_at) return { session: null, expired: true };
     const expiresAt = new Date(row.expires_at);
     if (expiresAt.getTime() <= Date.now()) {
       return { session: null, expired: true };
@@ -287,6 +299,15 @@ export class PgStudyStore implements StudyStore {
     };
   }
 
+  async renewDemoSession(sessionId: string): Promise<Date> {
+    const nextExp = new Date(Date.now() + DEMO_TTL_MS);
+    await this.pool.query(
+      "UPDATE sessions SET expires_at = $1, last_activity_at = NOW() WHERE id = $2 AND mode = 'DEMO' AND revoked_at IS NULL",
+      [nextExp, sessionId],
+    );
+    return nextExp;
+  }
+
   async revokeSession(sessionId: string): Promise<void> {
     await this.pool.query('UPDATE sessions SET revoked_at = NOW() WHERE id = $1', [sessionId]);
   }
@@ -300,7 +321,7 @@ export class PgStudyStore implements StudyStore {
 
   async listCollections(session: SessionRecord): Promise<CollectionRecord[]> {
     const res =
-      session.mode === 'AUTH' && session.userId
+      session.mode === 'PRIVATE' && session.userId
         ? await this.pool.query(
             "SELECT id, title, visibility, owner_id FROM collections WHERE visibility = 'PUBLIC' OR owner_id = $1 ORDER BY created_at ASC",
             [session.userId],
@@ -334,7 +355,7 @@ export class PgStudyStore implements StudyStore {
   }): Promise<AuthorizationResult> {
     const { session, expired } = await this.findActiveSession(params.tokenHash);
     if (!session) {
-      return { allowed: false, reason: expired ? 'EXPIRED' : 'FORBIDDEN' };
+      return { allowed: false, reason: expired ? 'EXPIRED' : 'UNAUTHENTICATED' };
     }
     const colRes = await this.pool.query(
       'SELECT id, visibility, owner_id FROM collections WHERE id = $1',

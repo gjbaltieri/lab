@@ -2,6 +2,7 @@ import hmac
 import os
 import uuid
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal, Protocol
 
 import httpx
@@ -60,15 +61,41 @@ class InMemoryKnowledgeStore:
         return "NOT_FOUND"
 
 
+MIGRATION_FILE = Path(__file__).resolve().parents[2] / "migrations" / "001_init.sql"
+REQUIRED_TABLES = ["materials", "material_versions", "chunks", "outbox_events"]
+
+
 class PgKnowledgeStore:
     def __init__(self, database_url: str) -> None:
         self.database_url = database_url
+
+    def apply_migrations(self) -> None:
+        sql = MIGRATION_FILE.read_text(encoding="utf-8")
+        with psycopg.connect(self.database_url) as conn:
+            with conn.cursor() as cur:
+                cur.execute(sql)
 
     def check_health(self) -> bool:
         with psycopg.connect(self.database_url) as conn:
             with conn.cursor() as cur:
                 cur.execute("SELECT 1")
-                cur.fetchone()
+                if cur.fetchone() is None:
+                    return False
+                cur.execute("SELECT 1 FROM pg_extension WHERE extname = 'vector'")
+                if cur.fetchone() is None:
+                    return False
+                cur.execute(
+                    """
+                    SELECT COUNT(*)
+                    FROM information_schema.tables
+                    WHERE table_schema = 'public'
+                      AND table_name = ANY(%s)
+                    """,
+                    (REQUIRED_TABLES,),
+                )
+                row = cur.fetchone()
+                if not row or row[0] != len(REQUIRED_TABLES):
+                    return False
         return True
 
     def validate_source(
@@ -143,7 +170,7 @@ def authorize_collection_via_study(
         raise HTTPException(
             status_code=503,
             detail={
-                "code": "DEPENDENCY_UNAVAILABLE",
+                "code": "UNAVAILABLE",
                 "message": "Serviço de autorização indisponível",
                 "correlationId": str(uuid.uuid4()),
                 "retryable": True,
@@ -164,7 +191,14 @@ def create_knowledge_app(
     db_url = os.environ.get("DATABASE_URL", "")
     mq_url = os.environ.get("RABBITMQ_URL", "")
 
-    resolved_store = store or PgKnowledgeStore(db_url)
+    if store is None:
+        if not db_url:
+            raise RuntimeError("DATABASE_URL é obrigatório")
+        pg_store = PgKnowledgeStore(db_url)
+        pg_store.apply_migrations()
+        resolved_store: KnowledgeStore = pg_store
+    else:
+        resolved_store = store
     resolved_broker_check = broker_health_fn or (lambda: check_rabbitmq_health(mq_url))
 
     app = FastAPI(title="GapLab Knowledge API", version="1.0.0")
@@ -182,7 +216,7 @@ def create_knowledge_app(
             return JSONResponse(
                 status_code=503,
                 content={
-                    "code": "DEPENDENCY_UNAVAILABLE",
+                    "code": "UNAVAILABLE",
                     "message": "Dependência indisponível",
                     "correlationId": correlation_id,
                     "retryable": True,
@@ -203,7 +237,7 @@ def create_knowledge_app(
             return JSONResponse(
                 status_code=401,
                 content={
-                    "code": "UNAUTHORIZED",
+                    "code": "UNAUTHENTICATED",
                     "message": "Credencial de serviço inválida",
                     "correlationId": correlation_id,
                     "retryable": False,

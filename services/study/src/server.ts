@@ -37,6 +37,15 @@ async function checkBrokerHealth(): Promise<boolean> {
       deadLetterExchange: '',
       deadLetterRoutingKey: 'study.materials.v1.dlq',
     });
+    const routingKeys = [
+      'DocumentReady.v1',
+      'DocumentFailed.v1',
+      'EmbeddingStatusChanged.v1',
+      'DocumentDeleted.v1',
+    ];
+    for (const rk of routingKeys) {
+      await ch.bindQueue('study.materials.v1', 'knowledge.events', rk);
+    }
     await ch.close();
     return true;
   } finally {

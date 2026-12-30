@@ -46,45 +46,94 @@ describe('Study API — T-006 (Fundação, isolamento e autenticação)', () => 
   });
 
   it('rejeita mutação pública sem Origin válido com 403 (CSRF)', async () => {
-    const noOrigin = await fetch(`${baseUrl}/study/v1/demo/sessions`, { method: 'POST' });
+    const noOrigin = await fetch(`${baseUrl}/study/v1/demo-sessions`, { method: 'POST' });
     assert.equal(noOrigin.status, 403);
+    assert.equal((await noOrigin.json()).code, 'FORBIDDEN');
 
-    const wrongOrigin = await fetch(`${baseUrl}/study/v1/demo/sessions`, {
+    const wrongOrigin = await fetch(`${baseUrl}/study/v1/demo-sessions`, {
       method: 'POST',
       headers: { Origin: 'https://evil.example' },
     });
     assert.equal(wrongOrigin.status, 403);
+    assert.equal((await wrongOrigin.json()).code, 'FORBIDDEN');
   });
 
-  it('cria sessão demo isolada, expira após 24h e invalida cookie em endSession (T005-S4)', async () => {
-    const startRes = await fetch(`${baseUrl}/study/v1/demo/sessions`, {
+  it('rejeita JSON malformado com 400 INVALID_REQUEST', async () => {
+    const res = await fetch(`${baseUrl}/study/v1/auth/login`, {
+      method: 'POST',
+      headers: { Origin: ORIGIN, 'Content-Type': 'application/json' },
+      body: '{bad json',
+    });
+    assert.equal(res.status, 400);
+    const body = await res.json();
+    assert.equal(body.code, 'INVALID_REQUEST');
+  });
+
+  it('cria sessão demo isolada, renova em getSession (Bloqueante 3) e invalida cookie em endSession (T005-S4)', async () => {
+    const t0 = nowMs;
+    const startRes = await fetch(`${baseUrl}/study/v1/demo-sessions`, {
       method: 'POST',
       headers: { Origin: ORIGIN },
     });
     assert.equal(startRes.status, 201);
+    const startBody = await startRes.json();
+    assert.equal(startBody.mode, 'DEMO');
     const setCookie = startRes.headers.get('set-cookie') ?? '';
     assert.match(setCookie, /gaplab_session=/);
     assert.match(setCookie, /HttpOnly/);
     assert.match(setCookie, /SameSite=Lax/);
+    assert.match(setCookie, /Max-Age=86400/);
     const cookiePair = setCookie.split(';')[0];
 
-    // getSession funciona sem renovar
-    const beforeCheck = await fetch(`${baseUrl}/study/v1/session`, {
+    // Avança 23h: getSession renova expiresAt para now + 24h e envia Set-Cookie Max-Age=86400
+    nowMs = t0 + 23 * 60 * 60 * 1000;
+    const renewedRes = await fetch(`${baseUrl}/study/v1/session`, {
       headers: { Cookie: cookiePair },
     });
-    assert.equal(beforeCheck.status, 200);
-    const sessionData = await beforeCheck.json();
+    assert.equal(renewedRes.status, 200);
+    const sessionData = await renewedRes.json();
     assert.equal(sessionData.mode, 'DEMO');
+    assert.equal(sessionData.expiresAt, new Date(nowMs + DEMO_TTL_MS).toISOString());
+    const renewedCookie = renewedRes.headers.get('set-cookie') ?? '';
+    assert.match(renewedCookie, /Max-Age=86400/);
 
-    // Demo não pode criar coleção privada
+    // Avança para t0 + 25h: sessão continua ativa (200, não 401)
+    nowMs = t0 + 25 * 60 * 60 * 1000;
+    const stillActiveRes = await fetch(`${baseUrl}/study/v1/session`, {
+      headers: { Cookie: cookiePair },
+    });
+    assert.equal(stillActiveRes.status, 200);
+    const stillActiveData = await stillActiveRes.json();
+    const expBeforeForbidden = stillActiveData.expiresAt;
+
+    // Demo não pode criar coleção privada (403 FORBIDDEN) e não renova expiresAt
+    nowMs += 60 * 60 * 1000;
     const createCol = await fetch(`${baseUrl}/study/v1/collections`, {
       method: 'POST',
       headers: { Origin: ORIGIN, Cookie: cookiePair, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: 'Proibida' }),
+      body: JSON.stringify({ name: 'Proibida' }),
     });
     assert.equal(createCol.status, 403);
+    assert.equal((await createCol.json()).code, 'FORBIDDEN');
 
-    // endSession limpa cookie e rejeita reutilização
+    // Confirma via BACKGROUND que expiresAt não foi renovado pela requisição negada
+    const token = cookiePair.split('=')[1];
+    const checkAfterForbidden = await fetch(
+      `${baseUrl}/study/v1/internal/collections/${PUBLIC_DEMO_COLLECTION_ID}/authorization`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${INTERNAL_TOKEN}`,
+          'X-Delegated-Session': token,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ action: 'READ', activity: 'BACKGROUND', interactionId: randomUUID() }),
+      },
+    );
+    assert.equal(checkAfterForbidden.status, 200);
+    assert.equal((await checkAfterForbidden.json()).expiresAt, expBeforeForbidden);
+
+    // endSession limpa cookie e rejeita reutilização com 401 SESSION_EXPIRED
     const endRes = await fetch(`${baseUrl}/study/v1/session`, {
       method: 'DELETE',
       headers: { Origin: ORIGIN, Cookie: cookiePair },
@@ -99,10 +148,12 @@ describe('Study API — T-006 (Fundação, isolamento e autenticação)', () => 
       headers: { Cookie: cookiePair },
     });
     assert.equal(reuseRes.status, 401);
+    assert.equal((await reuseRes.json()).code, 'SESSION_EXPIRED');
+    assert.match(reuseRes.headers.get('set-cookie') ?? '', /Max-Age=0/);
   });
 
   it('autorização delegada renova 24h uma única vez por interactionId USER e expira após 24h', async () => {
-    const startRes = await fetch(`${baseUrl}/study/v1/demo/sessions`, {
+    const startRes = await fetch(`${baseUrl}/study/v1/demo-sessions`, {
       method: 'POST',
       headers: { Origin: ORIGIN },
     });
@@ -129,6 +180,22 @@ describe('Study API — T-006 (Fundação, isolamento e autenticação)', () => 
     assert.equal(bgRes.status, 200);
     const bgBody = await bgRes.json();
     const initialExp = bgBody.expiresAt;
+
+    // Interação negada (UPLOAD em demo -> 403 FORBIDDEN) não renova
+    const deniedAuth = await fetch(
+      `${baseUrl}/study/v1/internal/collections/${PUBLIC_DEMO_COLLECTION_ID}/authorization`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${INTERNAL_TOKEN}`,
+          'X-Delegated-Session': token,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ action: 'UPLOAD', activity: 'USER', interactionId }),
+      },
+    );
+    assert.equal(deniedAuth.status, 403);
+    assert.equal((await deniedAuth.json()).code, 'FORBIDDEN');
 
     // USER renova uma vez
     const userRes1 = await fetch(
@@ -164,7 +231,7 @@ describe('Study API — T-006 (Fundação, isolamento e autenticação)', () => 
     const userBody2 = await userRes2.json();
     assert.equal(userBody2.expiresAt, userBody1.expiresAt);
 
-    // Sem credencial de serviço ou sem sessão delegada -> 401
+    // Sem credencial de serviço ou sem sessão delegada -> 401 UNAUTHENTICATED
     const noService = await fetch(
       `${baseUrl}/study/v1/internal/collections/${PUBLIC_DEMO_COLLECTION_ID}/authorization`,
       {
@@ -174,22 +241,27 @@ describe('Study API — T-006 (Fundação, isolamento e autenticação)', () => 
       },
     );
     assert.equal(noService.status, 401);
+    assert.equal((await noService.json()).code, 'UNAUTHENTICATED');
 
-    // Avança 24h além da última renovação -> expirada (401)
+    // Avança 24h além da última renovação -> expirada (401 SESSION_EXPIRED + Max-Age=0)
     nowMs += DEMO_TTL_MS + 1000;
     const expiredRes = await fetch(`${baseUrl}/study/v1/session`, {
       headers: { Cookie: cookiePair },
     });
     assert.equal(expiredRes.status, 401);
+    assert.equal((await expiredRes.json()).code, 'SESSION_EXPIRED');
+    assert.match(expiredRes.headers.get('set-cookie') ?? '', /Max-Age=0/);
   });
 
-  it('isola coleções privadas entre usuários autenticados', async () => {
+  it('isola coleções privadas entre usuários autenticados (mode PRIVATE, name/collectionId)', async () => {
     const regA = await fetch(`${baseUrl}/study/v1/auth/register`, {
       method: 'POST',
       headers: { Origin: ORIGIN, 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: 'alice@example.com', password: 'Password123!' }),
     });
     assert.equal(regA.status, 201);
+    const regABody = await regA.json();
+    assert.equal(regABody.mode, 'PRIVATE');
     const cookieA = (regA.headers.get('set-cookie') ?? '').split(';')[0];
 
     const regB = await fetch(`${baseUrl}/study/v1/auth/register`, {
@@ -204,21 +276,23 @@ describe('Study API — T-006 (Fundação, isolamento e autenticação)', () => 
     const colRes = await fetch(`${baseUrl}/study/v1/collections`, {
       method: 'POST',
       headers: { Origin: ORIGIN, Cookie: cookieA, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: 'Coleção Privada Alice' }),
+      body: JSON.stringify({ name: 'Coleção Privada Alice' }),
     });
     assert.equal(colRes.status, 201);
     const colA = await colRes.json();
+    assert.equal(colA.name, 'Coleção Privada Alice');
+    assert.ok(colA.collectionId);
 
     // Bob não vê coleção privada de Alice
     const listB = await fetch(`${baseUrl}/study/v1/collections`, {
       headers: { Cookie: cookieB },
     });
-    const colsB = (await listB.json()) as Array<{ id: string }>;
-    assert.equal(colsB.some((c) => c.id === colA.id), false);
+    const colsB = (await listB.json()) as Array<{ collectionId: string }>;
+    assert.equal(colsB.some((c) => c.collectionId === colA.collectionId), false);
 
     // Bob não obtém autorização para coleção de Alice
     const authB = await fetch(
-      `${baseUrl}/study/v1/internal/collections/${colA.id}/authorization`,
+      `${baseUrl}/study/v1/internal/collections/${colA.collectionId}/authorization`,
       {
         method: 'POST',
         headers: {
@@ -230,5 +304,6 @@ describe('Study API — T-006 (Fundação, isolamento e autenticação)', () => 
       },
     );
     assert.equal(authB.status, 403);
+    assert.equal((await authB.json()).code, 'FORBIDDEN');
   });
 });

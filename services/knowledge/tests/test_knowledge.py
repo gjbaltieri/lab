@@ -1,6 +1,6 @@
 import unittest
 import uuid
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import httpx
 from fastapi import HTTPException
@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from src.api.app import (
     InMemoryKnowledgeStore,
     InMemorySourceRecord,
+    PgKnowledgeStore,
     authorize_collection_via_study,
     create_knowledge_app,
 )
@@ -78,6 +79,53 @@ class KnowledgeFoundationTests(unittest.TestCase):
         )
         res = TestClient(app).get("/knowledge/v1/health")
         self.assertEqual(res.status_code, 503)
+        self.assertEqual(res.json()["code"], "UNAVAILABLE")
+
+    def test_health_returns_503_unavailable_when_store_schema_missing(self) -> None:
+        class UnhealthyStore(InMemoryKnowledgeStore):
+            def check_health(self) -> bool:
+                return False
+
+        app = create_knowledge_app(
+            store=UnhealthyStore(),
+            internal_service_token=INTERNAL_TOKEN,
+            broker_health_fn=lambda: True,
+        )
+        res = TestClient(app).get("/knowledge/v1/health")
+        self.assertEqual(res.status_code, 503)
+        self.assertEqual(res.json()["code"], "UNAVAILABLE")
+
+    def test_pg_store_check_health_verifies_vector_and_tables(self) -> None:
+        pg_store = PgKnowledgeStore("postgresql://user:pass@localhost:5432/db")
+
+        def mock_connect_with_results(results: list[tuple[int, ...]]):
+            cur = MagicMock()
+            cur.fetchone.side_effect = results
+            cur_cm = MagicMock()
+            cur_cm.__enter__.return_value = cur
+            conn = MagicMock()
+            conn.cursor.return_value = cur_cm
+            conn_cm = MagicMock()
+            conn_cm.__enter__.return_value = conn
+            return conn_cm
+
+        # Tudo presente: SELECT 1 -> (1,), vector -> (1,), 4 tabelas -> (4,)
+        with patch("src.api.app.psycopg.connect", return_value=mock_connect_with_results([(1,), (1,), (4,)])):
+            self.assertTrue(pg_store.check_health())
+
+        # Faltando uma tabela: (3,)
+        with patch("src.api.app.psycopg.connect", return_value=mock_connect_with_results([(1,), (1,), (3,)])):
+            self.assertFalse(pg_store.check_health())
+
+        # Extensão vector ausente: None
+        with patch("src.api.app.psycopg.connect", return_value=mock_connect_with_results([(1,), None])):
+            self.assertFalse(pg_store.check_health())
+
+    def test_startup_applies_migrations_and_fails_explicitly_on_error(self) -> None:
+        with patch.dict("os.environ", {"DATABASE_URL": "postgresql://user:pass@localhost:5432/db"}):
+            with patch.object(PgKnowledgeStore, "apply_migrations", side_effect=RuntimeError("migration failed")):
+                with self.assertRaises(RuntimeError):
+                    create_knowledge_app(internal_service_token=INTERNAL_TOKEN, broker_health_fn=lambda: True)
 
     def test_validate_source_requires_service_bearer(self) -> None:
         res = self.client.post(
@@ -89,6 +137,7 @@ class KnowledgeFoundationTests(unittest.TestCase):
             },
         )
         self.assertEqual(res.status_code, 401)
+        self.assertEqual(res.json()["code"], "UNAUTHENTICATED")
 
     def test_validate_source_ready_not_ready_and_deleting(self) -> None:
         headers = {"Authorization": f"Bearer {INTERNAL_TOKEN}"}
@@ -140,6 +189,7 @@ class KnowledgeFoundationTests(unittest.TestCase):
                     str(uuid.uuid4()),
                 )
         self.assertEqual(ctx.exception.status_code, 503)
+        self.assertEqual(ctx.exception.detail["code"], "UNAVAILABLE")
 
 
 if __name__ == "__main__":

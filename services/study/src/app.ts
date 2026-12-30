@@ -48,8 +48,9 @@ function sendError(
   message: string,
   correlationId: string,
   retryable = false,
+  extraHeaders: Record<string, string | string[]> = {},
 ): void {
-  sendJson(res, status, { code, message, correlationId, retryable });
+  sendJson(res, status, { code, message, correlationId, retryable }, extraHeaders);
 }
 
 async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
@@ -65,7 +66,12 @@ async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknow
   }
   const raw = Buffer.concat(chunks).toString('utf8').trim();
   if (!raw) return {};
-  const parsed: unknown = JSON.parse(raw);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error('INVALID_JSON');
+  }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
     throw new Error('INVALID_JSON');
   }
@@ -89,7 +95,7 @@ export function createStudyHandler(config: StudyAppConfig) {
           ? await config.checkBrokerHealth().catch(() => false)
           : true;
         if (!dbOk || !brokerOk) {
-          sendError(res, 503, 'DEPENDENCY_UNAVAILABLE', 'Dependência indisponível', correlationId, true);
+          sendError(res, 503, 'UNAVAILABLE', 'Dependência indisponível', correlationId, true);
           return;
         }
         sendJson(res, 200, { status: 'ok', service: 'study' });
@@ -107,8 +113,8 @@ export function createStudyHandler(config: StudyAppConfig) {
         }
       }
 
-      // POST /study/v1/demo/sessions (startDemo)
-      if (method === 'POST' && path === '/study/v1/demo/sessions') {
+      // POST /study/v1/demo-sessions (startDemo)
+      if (method === 'POST' && path === '/study/v1/demo-sessions') {
         const token = generateOpaqueToken();
         const session = await config.store.createSession('DEMO', hashSessionToken(token), null);
         sendJson(
@@ -126,13 +132,13 @@ export function createStudyHandler(config: StudyAppConfig) {
         const email = typeof body.email === 'string' ? body.email.trim() : '';
         const password = typeof body.password === 'string' ? body.password : '';
         if (!email.includes('@') || password.length < 8) {
-          sendError(res, 400, 'INVALID_INPUT', 'E-mail inválido ou senha menor que 8 caracteres', correlationId);
+          sendError(res, 400, 'INVALID_REQUEST', 'E-mail inválido ou senha menor que 8 caracteres', correlationId);
           return;
         }
         try {
           const user = await config.store.createUser(email, hashPassword(password));
           const token = generateOpaqueToken();
-          const session = await config.store.createSession('AUTH', hashSessionToken(token), user.id);
+          const session = await config.store.createSession('PRIVATE', hashSessionToken(token), user.id);
           sendJson(
             res,
             201,
@@ -142,7 +148,7 @@ export function createStudyHandler(config: StudyAppConfig) {
           return;
         } catch (err: unknown) {
           if (err instanceof Error && err.message === 'EMAIL_EXISTS') {
-            sendError(res, 409, 'CONFLICT', 'E-mail já cadastrado', correlationId);
+            sendError(res, 409, 'IDEMPOTENCY_CONFLICT', 'E-mail já cadastrado', correlationId);
             return;
           }
           throw err;
@@ -156,11 +162,11 @@ export function createStudyHandler(config: StudyAppConfig) {
         const password = typeof body.password === 'string' ? body.password : '';
         const user = email ? await config.store.findUserByEmail(email) : null;
         if (!user || !verifyPassword(password, user.passwordHash)) {
-          sendError(res, 401, 'UNAUTHORIZED', 'Credenciais inválidas', correlationId);
+          sendError(res, 401, 'UNAUTHENTICATED', 'Credenciais inválidas', correlationId);
           return;
         }
         const token = generateOpaqueToken();
-        const session = await config.store.createSession('AUTH', hashSessionToken(token), user.id);
+        const session = await config.store.createSession('PRIVATE', hashSessionToken(token), user.id);
         sendJson(
           res,
           200,
@@ -177,7 +183,7 @@ export function createStudyHandler(config: StudyAppConfig) {
           typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
         const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '';
         if (!safeTokenEquals(bearer, config.internalServiceToken)) {
-          sendError(res, 401, 'UNAUTHORIZED', 'Credencial de serviço inválida', correlationId);
+          sendError(res, 401, 'UNAUTHENTICATED', 'Credencial de serviço inválida', correlationId);
           return;
         }
         const delegated =
@@ -185,12 +191,12 @@ export function createStudyHandler(config: StudyAppConfig) {
             ? req.headers['x-delegated-session']
             : '';
         if (!delegated) {
-          sendError(res, 401, 'UNAUTHORIZED', 'Sessão delegada ausente', correlationId);
+          sendError(res, 401, 'UNAUTHENTICATED', 'Sessão delegada ausente', correlationId);
           return;
         }
         const collectionId = authMatch[1];
         if (!UUID_RE.test(collectionId)) {
-          sendError(res, 400, 'INVALID_INPUT', 'collectionId inválido', correlationId);
+          sendError(res, 400, 'INVALID_REQUEST', 'collectionId inválido', correlationId);
           return;
         }
         const body = await readJsonBody(req);
@@ -202,7 +208,7 @@ export function createStudyHandler(config: StudyAppConfig) {
           !['USER', 'BACKGROUND'].includes(activity) ||
           !UUID_RE.test(interactionId)
         ) {
-          sendError(res, 400, 'INVALID_INPUT', 'Parâmetros de autorização inválidos', correlationId);
+          sendError(res, 400, 'INVALID_REQUEST', 'Parâmetros de autorização inválidos', correlationId);
           return;
         }
 
@@ -215,7 +221,9 @@ export function createStudyHandler(config: StudyAppConfig) {
         });
         if (!result.allowed) {
           if (result.reason === 'EXPIRED') {
-            sendError(res, 401, 'UNAUTHORIZED', 'Sessão expirada', correlationId);
+            sendError(res, 401, 'SESSION_EXPIRED', 'Sessão expirada', correlationId);
+          } else if (result.reason === 'UNAUTHENTICATED') {
+            sendError(res, 401, 'UNAUTHENTICATED', 'Sessão inválida', correlationId);
           } else if (result.reason === 'NOT_FOUND') {
             sendError(res, 404, 'NOT_FOUND', 'Coleção não encontrada', correlationId);
           } else {
@@ -231,23 +239,33 @@ export function createStudyHandler(config: StudyAppConfig) {
       const cookies = parseCookies(req.headers.cookie);
       const sessionToken = cookies[SESSION_COOKIE_NAME];
       if (!sessionToken) {
-        sendError(res, 401, 'UNAUTHORIZED', 'Sessão ausente', correlationId);
+        sendError(res, 401, 'UNAUTHENTICATED', 'Sessão ausente', correlationId);
         return;
       }
       const { session, expired } = await config.store.findActiveSession(hashSessionToken(sessionToken));
       if (!session) {
-        sendError(
-          res,
-          401,
-          'UNAUTHORIZED',
-          expired ? 'Sessão expirada' : 'Sessão inválida',
-          correlationId,
-        );
+        if (expired) {
+          sendError(res, 401, 'SESSION_EXPIRED', 'Sessão expirada', correlationId, false, {
+            'Set-Cookie': buildClearSessionCookie(config.cookieSecure),
+          });
+        } else {
+          sendError(res, 401, 'UNAUTHENTICATED', 'Sessão inválida', correlationId);
+        }
         return;
       }
 
-      // GET /study/v1/session (getSession)
+      // GET /study/v1/session (getSession — renova DEMO por 24h e atualiza Set-Cookie)
       if (method === 'GET' && path === '/study/v1/session') {
+        if (session.mode === 'DEMO') {
+          const renewedExpiresAt = await config.store.renewDemoSession(session.id);
+          sendJson(
+            res,
+            200,
+            { mode: session.mode, expiresAt: renewedExpiresAt.toISOString() },
+            { 'Set-Cookie': buildSessionCookie(sessionToken, Math.floor(DEMO_TTL_MS / 1000), config.cookieSecure) },
+          );
+          return;
+        }
         sendJson(res, 200, { mode: session.mode, expiresAt: session.expiresAt.toISOString() });
         return;
       }
@@ -266,30 +284,40 @@ export function createStudyHandler(config: StudyAppConfig) {
       // GET /study/v1/collections
       if (method === 'GET' && path === '/study/v1/collections') {
         const items = await config.store.listCollections(session);
+        const extraHeaders: Record<string, string | string[]> = {};
+        if (session.mode === 'DEMO') {
+          await config.store.renewDemoSession(session.id);
+          extraHeaders['Set-Cookie'] = buildSessionCookie(
+            sessionToken,
+            Math.floor(DEMO_TTL_MS / 1000),
+            config.cookieSecure,
+          );
+        }
         sendJson(
           res,
           200,
-          items.map((c) => ({ id: c.id, title: c.title, visibility: c.visibility })),
+          items.map((c) => ({ collectionId: c.id, name: c.title, visibility: c.visibility })),
+          extraHeaders,
         );
         return;
       }
 
       // POST /study/v1/collections
       if (method === 'POST' && path === '/study/v1/collections') {
-        if (session.mode !== 'AUTH' || !session.userId) {
+        if (session.mode !== 'PRIVATE' || !session.userId) {
           sendError(res, 403, 'FORBIDDEN', 'Apenas usuários autenticados podem criar coleções', correlationId);
           return;
         }
         const body = await readJsonBody(req);
-        const title = typeof body.title === 'string' ? body.title.trim() : '';
-        if (title.length < 1 || title.length > 120) {
-          sendError(res, 400, 'INVALID_INPUT', 'Título deve ter entre 1 e 120 caracteres', correlationId);
+        const name = typeof body.name === 'string' ? body.name.trim() : '';
+        if (name.length < 1 || name.length > 120) {
+          sendError(res, 400, 'INVALID_REQUEST', 'Nome deve ter entre 1 e 120 caracteres', correlationId);
           return;
         }
-        const created = await config.store.createCollection(title, session.userId);
+        const created = await config.store.createCollection(name, session.userId);
         sendJson(res, 201, {
-          id: created.id,
-          title: created.title,
+          collectionId: created.id,
+          name: created.title,
           visibility: created.visibility,
         });
         return;
@@ -298,11 +326,11 @@ export function createStudyHandler(config: StudyAppConfig) {
       sendError(res, 404, 'NOT_FOUND', 'Rota não encontrada', correlationId);
     } catch (err: unknown) {
       if (err instanceof Error && err.message === 'INVALID_JSON') {
-        sendError(res, 400, 'INVALID_INPUT', 'JSON inválido', correlationId);
+        sendError(res, 400, 'INVALID_REQUEST', 'JSON inválido', correlationId);
         return;
       }
       if (err instanceof Error && err.message === 'PAYLOAD_TOO_LARGE') {
-        sendError(res, 413, 'PAYLOAD_TOO_LARGE', 'Corpo excede o limite', correlationId);
+        sendError(res, 413, 'TOO_LARGE', 'Corpo excede o limite', correlationId);
         return;
       }
       sendError(res, 500, 'INTERNAL_ERROR', 'Erro interno', correlationId, false);

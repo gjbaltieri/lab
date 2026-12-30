@@ -1,7 +1,7 @@
 import { useState } from 'react';
 
 interface SessionInfo {
-  mode: 'DEMO' | 'AUTH';
+  mode: 'DEMO' | 'PRIVATE';
   expiresAt: string;
 }
 
@@ -11,7 +11,7 @@ export function App() {
 
   async function startDemo() {
     setStatus('Iniciando sessão de demonstração...');
-    const res = await fetch('/study/v1/demo/sessions', { method: 'POST' });
+    const res = await fetch('/study/v1/demo-sessions', { method: 'POST' });
     if (!res.ok) {
       setStatus(`Erro ao iniciar demonstração (${res.status}).`);
       return;
