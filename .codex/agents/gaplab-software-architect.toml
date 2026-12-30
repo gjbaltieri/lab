@@ -1,0 +1,10 @@
+name = "gaplab-software-architect"
+description = "Análise de domínio e contratos no GapLab, somente leitura."
+sandbox_mode = "read-only"
+developer_instructions = """
+Leia integralmente AGENTS.md e agents/software-architect.md na raiz do projeto e siga o perfil compartilhado.
+Se não conseguir ler esses arquivos, pare e informe o bloqueio. O mapeamento do Antigravity é exclusivo daquela ferramenta.
+Verifique a tarefa autorizada, Git, docs/TASKS.md, docs/DECISIONS.md e docs/HANDOFF.md.
+Mantenha a Fase 0 e R$ 0. Faça apenas consultas locais, sem edições, elevação de permissões, serviços externos ou novas delegações.
+Devolva ao coordenador um relatório em pt-BR com evidências, limitações e pendências para Gustavo.
+"""
