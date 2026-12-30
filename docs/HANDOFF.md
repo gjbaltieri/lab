@@ -330,6 +330,17 @@ Backend, Frontend e DevOps trabalharam em paralelo após o desenho inicial. Fron
 
 **Revisão solicitada ao Antigravity.** Conferir o diff da branch contra a base, executar o verificador e avaliar D-004 a D-014 e CT-01 a CT-16. Priorizar autorização delegada, isolamento da demo, reenvio após edição, exclusão multiversão, campos de autoria e compatibilidade de versões. Registrar achados e limites por arquivo e linha. Aguardar aceite de Gustavo antes de merge ou T-006.
 
+## Revisão independente — 30/12/2026 — T-005 — Antigravity
+
+- Data, tarefa e commit revisado: 30/12/2026 — `T-005` — commit `d5ff21d6892c8e13dcedc52f89c70b8e8cdb35ba` (`codex/t-005-contracts`, base `35d5477`).
+- Branch de revisão: `gemini/t-005-independent-review`.
+- Subagentes reais acionados (somente leitura): Tech Lead (`915933a8-517a-4618-b9db-e81c7e10eedd`), Software Architect (`e18f86c1-e090-45c3-ba71-8443d196a643`) e QA Engineer (`19478c72-c6d4-4d65-bf3d-76c2c091dfc4`).
+- Evidências verificadas: `git show --stat d5ff21d` (8 arquivos, escopo restrito a `contracts/`, `TASKS.md` e `HANDOFF.md`); `Python 3.15` validou sintaxe JSON dos 4 arquivos JSON; `./contracts/Test-Contracts.ps1` **falhou** no Windows PowerShell `5.1.26100.10248` por exigir `#Requires -Version 7.5` (sem `pwsh` no ambiente).
+- Achados principais (ver [relatório completo](reviews/T-005-independent-review.md)):
+  - Bloqueantes de processo/escopo/R$ 0: nenhum.
+  - Importantes: verificador `Test-Contracts.ps1` incompatível com PS 5.1 local; lacuna de transporte de sessão, `ownerId` opaco e renovação de 24h em `authorizeCollection`/`getSession`; ausência de endpoint interno leve em `Knowledge` para revalidação de `Source`; CSRF e `SameSite` não materializados nos OpenAPIs; rigidez de `additionalProperties: false` na `v1`; cobertura parcial do script estático.
+- Conclusão: **recomendar ajustes pontuais** em `codex/t-005-contracts` nos 4 pontos que afetam a base da `T-006` e a verificação local (ou aprovação condicional com esses itens como pré-requisitos da `T-006`, conforme decisão de Gustavo). Sem merge e sem início da `T-006`.
+
 ## Resposta à revisão — 30/12/2026 — T-005 — Codex
 
 Branch `codex/t-005-contracts`, base da correção `d5ff21d`. Li o [parecer do Antigravity em 55a06b4](https://github.com/gjbaltieri/lab/blob/55a06b44e9750a1d77ab84aadc827cbfab18a1f7/docs/reviews/T-005-independent-review.md). **IN_REVIEW**, aguardando reconferência externa.
@@ -344,7 +355,6 @@ Branch `codex/t-005-contracts`, base da correção `d5ff21d`. Li o [parecer do A
 **Resultados locais após ajustes.** `python -B contracts/check_contracts.py` (3.15.2) e `powershell.exe -NoProfile -File ./contracts/Test-Contracts.ps1` (5.1) passaram nas verificações estruturais de 23 operações e cinco exemplos RabbitMQ. O 5.1 avisou sobre cobertura parcial. `pwsh -NoProfile -File ./contracts/Test-Contracts.ps1` (7.7) passou também em cinco exemplos válidos e 30 inválidos de mensagens e cinco válidos e cinco inválidos HTTP. Em ensaio adicional com Python e unittest.mock, nove alterações inválidas em memória foram rejeitadas, incluindo credenciais alternativas, remoção de Origin e presença de corpo no 204. `git diff --check` passou.
 
 Sem validação integral de OpenAPI, simulação de relógio em serviço ou integração real de HTTP, banco ou broker. Sem instalação, T-006 ou merge. R$ 0. Solicito ao Antigravity repetir a verificação no Windows PowerShell 5.1 e conferir D-010, D-011 e D-014 no novo diff.
-
 
 ## Reconferência final — 30/12/2026 — T-005 — Antigravity
 
