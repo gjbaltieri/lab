@@ -1,0 +1,58 @@
+# Variáveis de ambiente e segredos (preservar .env.example)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+
+# Node.js / TypeScript / React / Vite
+node_modules/
+dist/
+build/
+.vite/
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.pnpm-store/
+coverage/
+
+# Python / FastAPI / Worker
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+.coverage
+htmlcov/
+
+# Logs, volumes e dados locais (PostgreSQL, RabbitMQ, storage, materiais privados)
+logs/
+*.log
+data/
+storage/
+uploads/
+volumes/
+pgdata/
+rabbitmq_data/
+*.sqlite
+*.sqlite3
+*.db
+
+# Sistema Operacional e IDEs
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
