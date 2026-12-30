@@ -39,10 +39,10 @@ Material/versão: `PENDING` → `PROCESSING` → `READY`; falhas temporárias vo
 - Progresso é derivado das tentativas observadas. Mostrar tamanho da amostra; sem tentativas, mostrar "não avaliado".
 - Não diagnosticar conhecimento ou capacidade cognitiva; relações de conceitos sugeridas são hipóteses.
 - Erros e acertos não apagam histórico. Regra de revisão aprovada (`D-012`): erro agenda para o dia seguinte; acertos consecutivos agendam `1, 3, 7, 14` e `30` dias (mantendo `30` dias nos acertos seguintes); erro reinicia a sequência. Timestamps armazenados em UTC; corte diário em `America/Sao_Paulo`.
-- Ao excluir um material (`D-011`), marcar imediatamente como indisponível na origem (todas as versões) e excluir arquivos originais, projeções e dados derivados automaticamente (trechos extraídos, embeddings, índices e caches) com reconciliação verificável. Preservar os exercícios e o histórico de aprendizagem, mantendo as referências como indisponíveis e permitindo a remoção manual de textos inseridos pelo estudante (alcance em versões antigas a confirmar com Gustavo antes de aceitar materiais privados).
+- Ao excluir um material (`D-011`), marcar imediatamente como indisponível na origem (todas as versões) e excluir arquivos originais, projeções e dados derivados automaticamente (trechos extraídos, embeddings, índices e caches) com reconciliação verificável. Preservar os exercícios e o histórico de aprendizagem, mantendo as referências como indisponíveis; a remoção manual de textos inseridos pelo estudante cria uma nova versão sem o texto, mantendo versões antigas congeladas para auditoria histórica das tentativas (`RF-05`).
 - Mensagens atrasadas não podem recriar material apagado; usar versão/estado terminal e reconciliar projeções.
 - Sessões anônimas da demo pública expiram após 24 horas de inatividade (qualquer interação válida da sessão na API reinicia o prazo), com remoção dos dados temporários associados (`D-014`).
 
 ## Questões em aberto
 
-Alcance da remoção manual de texto inserido pelo estudante em versões antigas de exercícios (`D-011` vs. `RF-05`), tratamento de conta apagada e forma de vincular conceitos sugeridos a questões (P2). As demais regras principais foram aprovadas na `T-003` (`D-010` a `D-014`).
+Tratamento de conta apagada e forma de vincular conceitos sugeridos a questões (P2). As regras principais de exclusão, remoção manual por nova versão, revisão, fuso, PDF misto e retenção de sessão anônima foram aprovadas na `T-003` (`D-010` a `D-014`).

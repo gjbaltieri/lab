@@ -169,3 +169,5 @@ Os seis pararam diante do bloqueio, sem edições ou elevação. Nenhum consegui
     - `TASKS.md`: atualizado preâmbulo para Fase 0 em andamento e ajustado estado de `T-003` para `IN_REVIEW` até conferência final e aceite/merge de Gustavo.
   - **Sugestões incorporadas:** renovação de atividade antes de 24h em `DOMAIN.md`/`CT-15`; erro após 30 dias e corte às 23h59 `America/Sao_Paulo` em `CT-10`; restrição da regra de páginas apenas ao PDF mantendo Markdown válido sem paginação em `RF-02`/`CT-02`.
 - Estado: pronto para nova conferência do Codex e decisão de Gustavo sobre o esclarecimento de `D-011` (remoção manual em versões antigas) e autorização de merge.
+
+- **Atualização pós-esclarecimento de Gustavo (30/12/2026):** aprovada a opção **3.2** para `D-011` (`RF-05`, `CT-12`) — a remoção manual de texto inserido pelo estudante cria uma nova versão sem o texto, mantendo a versão antiga congelada para auditoria histórica da tentativa. Ambos os bloqueantes apontados em `T-003-independent-review.md` estão resolvidos, pronto para conferência final do Codex e autorização de merge.
