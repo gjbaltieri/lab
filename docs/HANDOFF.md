@@ -366,3 +366,9 @@ Sem validação integral de OpenAPI, simulação de relógio em serviço ou inte
   3. **`SameSite` e CSRF/`Origin`:** atendido. `SameSite=Lax`, `Path=/`, `HttpOnly`, `Secure` em HTTPS e parâmetro obrigatório `Origin` (rejeitando ausente, `null` ou divergente com `403`) aplicados nas 9 mutações públicas dos dois OpenAPIs.
   4. **Verificador executável no ambiente local (PS 5.1) e pendências no backlog:** atendido. Executado `powershell -ExecutionPolicy Bypass -File ./contracts/Test-Contracts.ps1` (Windows PowerShell `5.1.26100.10248`) e `python -B ./contracts/check_contracts.py` (Python `3.15`) com código de saída `0` (`HTTP: 23 operações, referências, segurança e respostas verificadas. RabbitMQ: estrutura dos cinco exemplos conferida.`, com aviso esperado de validação parcial para `Test-Json` do PS 7.5+). As 7 pendências restantes (`T005-S1`, `T005-S4`, `T005-I6`, `T005-I5`, `T005-S3`, `T005-S2`, `T005-S5`) constam corretamente em `docs/TASKS.md` sem reserva ou autorização antecipada.
 - Conclusão: nenhum achado bloqueante. **Recomendo o aceite documental da `T-005`** (`b5f8fb1`), aguardando aprovação humana de Gustavo para merge na `main` e eventual autorização da `T-006`.
+
+
+## Aceite da T-005 e início da T-006 — 30/12/2026
+
+- **Aceite e merge:** Gustavo aprovou a `T-005` em 30/12/2026 e autorizou o início da `T-006`. Integradas na `main` as entregas `b5f8fb1` (`codex/t-005-contracts`), `55a06b4` (`gemini/t-005-independent-review`) e `cd25284` (`gemini/t-005-final-review`).
+- **Estado do backlog:** `T-005` marcada como `DONE`; `T-006` iniciada em `IN_PROGRESS` pelo Gemini / Antigravity na branch `gemini/t-006-foundation`, respeitando orçamento R$ 0 e pendências `T005-S1`, `T005-S4`, `T005-I6` e `T005-I5`.

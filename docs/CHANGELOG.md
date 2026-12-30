@@ -35,6 +35,12 @@
 - Separado o desenvolvimento/teste local (Fases 1–4 via Docker Compose) das pendências exclusivas do piloto público (Fase 5 — `T-010`), preservando as decisões `D-004` a `D-014` e o orçamento R$ 0.
 - Encerrada a Fase 0 mediante aprovação humana de Gustavo (`T-001`..`T-004` = `DONE`) e autorizada a tarefa `T-005` (estrutura de código e contratos versionados) ao OpenAI Codex.
 
+## 0.4 — 2026-12-30 — conclusão da T-005 (estrutura e contratos v1)
+
+- Concluída, revisada de forma cruzada (Codex `b5f8fb1` + Antigravity `55a06b4`/`cd25284`) e integrada na `main` a entrega da `T-005` mediante aceite de Gustavo.
+- Adicionados os contratos versionados em `contracts/` (`README.md`, `study.openapi.json`, `knowledge.openapi.json`, `message.schema.json`, `examples.json`) e verificadores estáticos (`Test-Contracts.ps1` e `check_contracts.py`).
+- Atualizados `docs/TASKS.md` (`T-005` = `DONE`, `T-006` = `IN_PROGRESS` com pendências `T005-S1`..`T005-S5`/`T005-I5`..`T005-I6` registradas) e `docs/HANDOFF.md`.
+
 ## Próximas versões
 
 Registrar somente mudanças realmente realizadas, com data, tarefa e decisão associada quando pertinente.
