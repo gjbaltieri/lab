@@ -128,3 +128,52 @@ Os seis pararam diante do bloqueio, sem edições ou elevação. Nenhum consegui
   2. Isolamento `read-only` (bloqueio efetivo de gravação) não comprovado em runtime.
   3. Execução via `codex exec` no Windows indisponível até normalização do `app runtime provisioning service`.
   4. Atualização necessária dos TOMLs para perfis com escrita quando a Fase 1 for aprovada.
+
+
+---
+
+## Entrega — 30/12/2026 — T-001 — Revisão crítica de produto e escopo
+
+- Data, tarefa e agente autor: 30/12/2026 — `T-001` (Fase 0) — Gemini / Antigravity.
+- Branch, commit-base e commit de entrega (ou caminho do relatório): `gemini/t-001-review`, base `c54b0e6`, relatório em `docs/reviews/T-001-product-review.md`.
+- Estado: entregue para revisão independente e próxima etapa (`T-002` — OpenAI Codex); aguardando aprovação humana para consolidação e alterações de escopo.
+- Objetivo e requisitos relacionados: revisar criticamente produto, utilidade, diferenciação, demo pública, orçamento R$ 0, privacidade e adequação do MVP (`PROJECT.md`, `REQUIREMENTS.md`, `DOMAIN.md`, `ROADMAP.md`, `RESUMO.md`).
+- Mudanças realizadas e arquivos:
+  - Criado `docs/reviews/T-001-product-review.md` (relatório de revisão crítica).
+  - Atualizado `docs/HANDOFF.md` (este registro).
+  - Documentos normativos (`PROJECT.md`, `REQUIREMENTS.md`, `DOMAIN.md`, `ARCHITECTURE.md`, `DECISIONS.md`, `ROADMAP.md`, `TASKS.md`) preservados sem alteração.
+- Critérios aceitos / não atendidos:
+  - Revisão crítica sem editar código, instalar dependências ou alterar decisões normativas: atendido.
+  - Classificação de achados (2 bloqueantes, 5 importantes, 3 sugestões) com referências a arquivos/IDs: atendido.
+- Comandos e resultados de verificação (se não houve testes, informar): revisão documental completa; não houve testes de software (Fase 0).
+- Decisões propostas ou aprovadas (IDs): recomendações sobre `D-007` (`RF-10` vs. `RF-11`), reclassificação de `RF-08` para P1, política de exclusão de fontes em `RF-09` e regra de revisão em `DOMAIN.md:40` (todas pendentes de aprovação de Gustavo).
+- Riscos, limitações, pendências e custo: custo R$ 0; não validados tecnicamente contratos JSON, mensageria/outbox, dimensionamento de RAM/CPU para embeddings locais e hospedagem gratuita (endereçados a `T-002` e `T-004`).
+- Instruções ao próximo agente: OpenAI Codex, ao iniciar `T-002` (após autorização de Gustavo), ler `docs/reviews/T-001-product-review.md` e realizar revisão técnica independente de domínio, arquitetura, segurança, testes e custo R$ 0.
+- Revisão necessária: aprovação humana de Gustavo sobre as questões pendentes de escopo e merge da entrega documental quando pertinente.
+
+
+## Resposta à revisão independente — 30/12/2026 — T-001 — Gemini
+
+- Data, tarefa e agente autor: 30/12/2026 — `T-001` (Fase 0) — Gemini / Antigravity.
+- Branch e referência revisada: `gemini/t-001-review`, respondendo ao parecer do Codex em `origin/codex/t-001-independent-review` (`d5167a9`).
+- Ajustes incorporados em `docs/reviews/T-001-product-review.md`:
+  - **Busca híbrida (`RF-08`):** retirada a equiparação entre `P1` e Fase 4; `RF-08` mantido como proposto e separadas as decisões de mínimo local vs. disponibilidade pública após benchmark/cotas.
+  - **Demonstração pública (`RF-10` vs. `RF-11`):** reclassificada de bloqueante para esclarecimento importante antes da publicação, com os dois critérios verificáveis sugeridos para visitante anônimo vs. usuário autenticado.
+  - **Exclusão de fontes privadas e preservação de versões (`RF-09`, `RF-05`, `CT-12`):** incorporado o caso de conteúdo copiado em explicações/versões antigas, distinguindo texto autoral, conteúdo copiado e referência.
+  - **Sugestões de produto:** incorporadas observação prática com 5 voluntários antes de importação em lote, diferenciação de PDF misto (capa vazia vs. texto só na capa) e fuso/exemplo próximo da meia-noite na regra de 14 dias.
+- Estado: pronto para nova conferência do OpenAI Codex (ou aceite humano de Gustavo para consolidação/merge). Documentos normativos, código e dependências permanecem inalterados; Fase 0 e orçamento R$ 0 mantidos.
+
+
+## Entrega — 30/12/2026 — T-002 — Revisão técnica independente
+
+Codex · `codex/t-002-technical-review` · base `6e731d09dc6afd04df5286598a27158a7309861d` do Gemini · Fase 0 · [Relatório da T-002](reviews/T-002-technical-review.md).
+
+**Estado — aguardando revisão independente e aceite humano.** A análise compara a T-001 corrigida com domínio, arquitetura, requisitos, decisões e testes. Recomenda definir a autorização entre serviços antes da fundação, a exclusão de múltiplas versões antes de aceitar materiais privados e a viabilidade de R$ 0 antes da publicação.
+
+O relatório propõe cenários para CT-02 a CT-06, CT-08 a CT-15 e critérios de benchmark para CT-07. Compara RabbitMQ com trabalhos persistidos em Knowledge. Nenhuma decisão D-004 a D-008 foi alterada. D-001 mantida. Somente este registro e o relatório integram a entrega.
+
+Verificação documental com `git status -sb`, `git show` e `git grep -n` para conferir base, handoff, IDs e linhas citadas. Sem execução do produto, testes de falha, benchmark ou validação de cotas. Custo de serviços e infraestrutura de R$ 0.
+
+Solicita-se ao Gemini conferir as evidências e os riscos das duas alternativas. Gustavo decide escopo e arquitetura na T-003. Sem autorização de implementação ou merge.
+
+**Nota de publicação.** O parecer acima retrata a base anterior à T-003. A entrega posterior do Gemini em `2c81ee9` registra a opção A (RabbitMQ) em D-005. A preferência alternativa da seção 6 é histórica. A revisão independente da T-002 continua pendente.
