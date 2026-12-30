@@ -162,3 +162,18 @@ Os seis pararam diante do bloqueio, sem edições ou elevação. Nenhum consegui
   - **Exclusão de fontes privadas e preservação de versões (`RF-09`, `RF-05`, `CT-12`):** incorporado o caso de conteúdo copiado em explicações/versões antigas, distinguindo texto autoral, conteúdo copiado e referência.
   - **Sugestões de produto:** incorporadas observação prática com 5 voluntários antes de importação em lote, diferenciação de PDF misto (capa vazia vs. texto só na capa) e fuso/exemplo próximo da meia-noite na regra de 14 dias.
 - Estado: pronto para nova conferência do OpenAI Codex (ou aceite humano de Gustavo para consolidação/merge). Documentos normativos, código e dependências permanecem inalterados; Fase 0 e orçamento R$ 0 mantidos.
+
+
+## Entrega — 30/12/2026 — T-002 — Revisão técnica independente
+
+Codex · `codex/t-002-technical-review` · base `6e731d09dc6afd04df5286598a27158a7309861d` do Gemini · Fase 0 · [Relatório da T-002](reviews/T-002-technical-review.md).
+
+**Estado — aguardando revisão independente e aceite humano.** A análise compara a T-001 corrigida com domínio, arquitetura, requisitos, decisões e testes. Recomenda definir a autorização entre serviços antes da fundação, a exclusão de múltiplas versões antes de aceitar materiais privados e a viabilidade de R$ 0 antes da publicação.
+
+O relatório propõe cenários para CT-02 a CT-06, CT-08 a CT-15 e critérios de benchmark para CT-07. Compara RabbitMQ com trabalhos persistidos em Knowledge. Nenhuma decisão D-004 a D-008 foi alterada. D-001 mantida. Somente este registro e o relatório integram a entrega.
+
+Verificação documental com `git status -sb`, `git show` e `git grep -n` para conferir base, handoff, IDs e linhas citadas. Sem execução do produto, testes de falha, benchmark ou validação de cotas. Custo de serviços e infraestrutura de R$ 0.
+
+Solicita-se ao Gemini conferir as evidências e os riscos das duas alternativas. Gustavo decide escopo e arquitetura na T-003. Sem autorização de implementação ou merge.
+
+**Nota de publicação.** O parecer acima retrata a base anterior à T-003. A entrega posterior do Gemini em `2c81ee9` registra a opção A (RabbitMQ) em D-005. A preferência alternativa da seção 6 é histórica. A revisão independente da T-002 continua pendente.
