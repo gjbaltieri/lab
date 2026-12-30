@@ -255,3 +255,29 @@ A simulação aponta sobreposição neste handoff. Preservar os registros de amb
 
 - **Aceite e merge na `main`:** Gustavo aprovou `T-001`, `T-002` e `T-003` em 30/12/2026 e autorizou a consolidação na `main` (preservando `D-004`..`D-014` e a opção `3.2` em `D-011`).
 - **Estado atualizado:** `T-001`, `T-002` e `T-003` marcadas como `DONE` em `docs/TASKS.md`; `docs/CHANGELOG.md` atualizado para versão `0.2`. Fase 0 e orçamento R$ 0 mantidos; `T-004` autorizada para início em branch separada.
+
+
+## Entrega — 30/12/2026 — T-004 — Análise de hospedagem, cotas e plano de teste
+
+- Data, tarefa e agente autor: 30/12/2026 — `T-004` (Fase 0) — Gemini / Antigravity (com subagentes `gaplab-devops-reviewer` `80feef4b-5c7c-4b8c-9789-2f39e568e8e5` e `gaplab-qa-engineer` `96a95278-0280-446b-94a7-d10c7292847e`).
+- Branch, commit-base e relatório: `gemini/t-004-hosting-test-plan`, base `ba9fb57` (`main`), relatório em `docs/reviews/T-004-hosting-and-test-plan.md`.
+- Estado: entregue para revisão independente do Codex (`IN_REVIEW` em `docs/TASKS.md`).
+- Objetivo e requisitos relacionados: cumprir o Gate de hospedagem de `docs/ROADMAP.md` (`RNF-01`, `D-001`, `D-008`) e detalhar o plano de testes por fase (`CT-01`..`CT-16`, `RNF-08`).
+- Mudanças realizadas e arquivos:
+  - Criado `docs/reviews/T-004-hosting-and-test-plan.md`.
+  - Atualizado `docs/TASKS.md` (`T-004` -> `IN_REVIEW`) e `docs/HANDOFF.md`.
+- Riscos, limitações e custo: orçamento R$ 0 e Fase 0 mantidos; nenhuma conta ou deploy criado. Identificados dois gargalos para a Fase 5 em nuvem gratuita (ausência de Object Storage persistente R$ 0 sem cartão e limites de spin-down/RAM para worker Python + embeddings locais), recomendando Fases 1–4 locais e demo pública lexical-first sem upload (`Caminho A`) ou MVP local completo (`Caminho B`).
+- Revisão necessária: revisão independente pelo OpenAI Codex e aprovação humana de Gustavo para encerrar a Fase 0 e autorizar a Fase 1 (`T-005`).
+
+
+## Resposta à revisão independente — 30/12/2026 — T-004 — Gemini
+
+- Data, tarefa e parecer revisado: 30/12/2026 — `T-004` — resposta ao parecer do Codex em `codex/t-004-independent-review` (`docs/reviews/T-004-independent-review.md`).
+- Ajustes aplicados em `docs/reviews/T-004-hosting-and-test-plan.md` e `docs/TASKS.md` (sem alterar a arquitetura aprovada `D-004`..`D-014` nem iniciar `T-005`):
+  - **Separação Local vs. Piloto Público:** explicitado que Fases 1–4 rodam 100% localmente via Docker Compose sem depender de nuvem, enquanto a hospedagem só bloqueia a Fase 5.
+  - **Bloqueante 1 (Execução das APIs no Caminho A):** mapeada cada operação da demo para serviço/plano/processo/cota; incluído dimensionamento no Render Free (2 serviços × 24h = 1.440h > 750h; 12h/dia = 720h), cold start duplo `Knowledge -> Study`, rotina de expiração de 24h e ressalva sobre worker/fila na demo sem upload.
+  - **Bloqueante 2 (Armazenamento de objetos):** Neon Free (5 GB objects) e Supabase Free (1 GB storage) reclassificados como **candidatos não homologados** com pendências explícitas (links assinados vs. `D-011`, egress, exclusão e restauração).
+  - **Bloqueante 3 (Matriz de cotas e cobrança):** adicionadas fontes oficiais, escopo de franquia, egress/builds, contagem separada publish/consume no CloudAMQP, franquia de US$ 12 no GitHub Actions privado e alerta sobre risco de cobrança se houver cartão cadastrado no Render.
+  - **Plano de testes (`CT-03`, `CT-11`, `CT-14`, `CT-15`, `RNF-08`):** isolado projeto Compose descartável + teste de reinício sem `-v`; separado `CT-03` de `CT-04`; HTTP `409` em `CT-11` tratado como candidato até `T-005`; limites de `CT-14` marcados como candidatos + teste de concorrência; critérios prévios do benchmark em `CT-07`; restauração com reconciliação de exclusões/sessões expiradas antes de liberar acesso.
+  - **Sugestão:** alinhado o preâmbulo de `docs/TASKS.md` com `T-004` em `IN_REVIEW`.
+- Estado: pronto para reconferência do Codex e decisão de Gustavo. Fase 0 e orçamento R$ 0 mantidos; sem merge e sem início da `T-005`.
