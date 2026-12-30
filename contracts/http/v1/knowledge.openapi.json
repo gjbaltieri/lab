@@ -1,0 +1,394 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "GapLab — Knowledge",
+    "version": "1.0.0",
+    "description": "Proposta T-005. IDs opacos. Datas e horas em UTC. Nas rotas públicas, Knowledge extrai a sessão opaca do cookie gaplab_session e chama authorizeCollection de Study com X-Delegated-Session e sua própria credencial Bearer de serviço. Ignora identidade e delegação fornecidas pelo cliente. Knowledge gera interactionId estável em reenvios. Para operações com vínculo a material, versão ou trecho, autoriza primeiro como BACKGROUND e só confirma USER com o mesmo interactionId após validar o vínculo e antes de liberar dados. Falha de validação ou sondagem não gera confirmação. Só uma nova autorização USER válida renova a demo por 24 horas em Study."
+  },
+  "servers": [{"url":"/knowledge/v1"}],
+  "security": [{"session":[]}],
+  "paths": {
+    "/internal/collections/{collectionId}/sources/validate": {
+      "post": {
+        "operationId": "validateSource",
+        "summary": "Revalida a fonte sem devolver o texto do trecho",
+        "description": "Somente Study autenticado como serviço, após autorizar o acesso do usuário à coleção. Study não delega a sessão. Knowledge verifica o vínculo entre coleção, material, versão e trecho e o estado da versão sem consultar Study. Retorna 404 se o vínculo for inválido ou a fonte estiver indisponível, inclusive durante e após a exclusão do material em todas as versões. Para uma versão acessível que ainda não esteja pronta, retorna 409 (NOT_READY).",
+        "security": [{"service":[]}],
+        "parameters": [{"in":"path","name":"collectionId","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Source"}}}
+        },
+        "responses": {
+          "204": {"description":"Fonte válida na versão READY, sem conteúdo"},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        }
+      }
+    },
+    "/collections/{collectionId}/materials": {
+      "get": {
+        "operationId": "listMaterials",
+        "summary": "Lista versões correntes acessíveis",
+        "responses": {
+          "200": {
+            "description": "Sucesso",
+            "content": {"application/json":{"schema":{"type":"array","items":{"$ref":"#/components/schemas/Material"}}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "parameters": [{"in":"path","name":"collectionId","required":true,"schema":{"type":"string","format":"uuid"}}]
+      },
+      "post": {
+        "operationId": "uploadMaterial",
+        "summary": "Importa PDF textual ou Markdown. Aceitação durável ou retorno da versão existente",
+        "responses": {
+          "200": {
+            "description": "Importação idêntica já existente no mesmo escopo",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Material"}}}
+          },
+          "202": {
+            "description": "Solicitação aceita para processamento",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Material"}}},
+            "headers": {
+              "Location": {
+                "required": true,
+                "schema": {"type":"string","format":"uri-reference"},
+                "description": "URL da versão aceita para consulta de estado"
+              }
+            }
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "413": {"$ref":"#/components/responses/Error413"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "422": {"$ref":"#/components/responses/Error422"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "parameters": [
+          {"in":"path","name":"collectionId","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"$ref":"#/components/parameters/Origin"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["file"],
+                "properties": {"file":{"type":"string","format":"binary"}}
+              },
+              "encoding": {"file":{"contentType":"application/pdf, text/markdown"}}
+            }
+          }
+        }
+      }
+    },
+    "/collections/{collectionId}/materials/{materialId}/versions/{versionId}": {
+      "get": {
+        "operationId": "getMaterialStatus",
+        "summary": "Consulta estado de uma versão autorizada",
+        "responses": {
+          "200": {
+            "description": "Sucesso",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Material"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "parameters": [
+          {"in":"path","name":"collectionId","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"in":"path","name":"materialId","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"in":"path","name":"versionId","required":true,"schema":{"type":"string","format":"uuid"}}
+        ]
+      }
+    },
+    "/collections/{collectionId}/materials/{materialId}/versions/{versionId}/chunks/{chunkId}": {
+      "get": {
+        "operationId": "getChunk",
+        "summary": "Abre trecho autorizado na versão e localização originais",
+        "responses": {
+          "200": {"description":"Sucesso","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Hit"}}}},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "parameters": [
+          {"in":"path","name":"collectionId","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"in":"path","name":"materialId","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"in":"path","name":"versionId","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"in":"path","name":"chunkId","required":true,"schema":{"type":"string","format":"uuid"}}
+        ]
+      }
+    },
+    "/collections/{collectionId}/materials/{materialId}": {
+      "delete": {
+        "operationId": "deleteMaterial",
+        "summary": "Bloqueia todas as versões e agenda limpeza reconciliável",
+        "responses": {
+          "202": {
+            "description": "Solicitação aceita para processamento",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["materialId","status"],
+                  "properties": {"materialId":{"type":"string","format":"uuid"},"status":{"type":"string","enum":["DELETING"]}}
+                }
+              }
+            }
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "parameters": [
+          {"in":"path","name":"collectionId","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"in":"path","name":"materialId","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"$ref":"#/components/parameters/Origin"}
+        ]
+      }
+    },
+    "/collections/{collectionId}/search": {
+      "post": {
+        "operationId": "searchCollection",
+        "summary": "Busca na coleção autorizada sem incluir a consulta na URL",
+        "responses": {
+          "200": {
+            "description": "Sucesso",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["modeUsed","results"],
+                  "properties": {
+                    "modeUsed": {"type":"string","enum":["LEXICAL","HYBRID"]},
+                    "results": {"type":"array","items":{"$ref":"#/components/schemas/Hit"}}
+                  }
+                }
+              }
+            }
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "parameters": [
+          {"in":"path","name":"collectionId","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"$ref":"#/components/parameters/Origin"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["query","mode"],
+                "properties": {
+                  "query": {"type":"string","minLength":1,"maxLength":500},
+                  "mode": {"type":"string","enum":["LEXICAL","HYBRID"]}
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "session": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "gaplab_session",
+        "description": "Cookie de sessão emitido por Study com SameSite=Lax; Path=/; HttpOnly; Secure em HTTPS."
+      },
+      "service": {"type":"http","scheme":"bearer"}
+    },
+    "parameters": {
+      "Origin": {
+        "in": "header",
+        "name": "Origin",
+        "required": true,
+        "schema": {"type":"string","minLength":1,"not":{"const":"null"}},
+        "description": "Proteção CSRF. Exigir correspondência exata com a origem pública configurada. Se Origin estiver ausente, for null ou divergir, retornar 403 sem efeito, antes de delegar a sessão."
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code","message","correlationId","retryable"],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "INVALID_REQUEST",
+              "UNAUTHENTICATED",
+              "SESSION_EXPIRED",
+              "FORBIDDEN",
+              "NOT_FOUND",
+              "IDEMPOTENCY_CONFLICT",
+              "VERSION_CONFLICT",
+              "NOT_READY",
+              "TOO_LARGE",
+              "UNSUPPORTED_MEDIA",
+              "INVALID_FILE",
+              "QUOTA_EXCEEDED",
+              "UNAVAILABLE",
+              "INTERNAL_ERROR"
+            ]
+          },
+          "message": {"type":"string","minLength":1,"maxLength":500},
+          "correlationId": {"type":"string","format":"uuid"},
+          "retryable": {"type":"boolean"}
+        }
+      },
+      "Source": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["materialId","versionId","chunkId"],
+        "properties": {
+          "materialId": {"type":"string","format":"uuid"},
+          "versionId": {"type":"string","format":"uuid"},
+          "chunkId": {"type":"string","format":"uuid"}
+        }
+      },
+      "Location": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": {"page":{"type":"integer","minimum":1},"section":{"type":"string","minLength":1,"maxLength":500}},
+        "oneOf": [{"required":["page"]},{"required":["section"]}]
+      },
+      "Material": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["materialId","versionId","name","status","embeddingStatus","coverage","pagesWithoutText"],
+        "properties": {
+          "materialId": {"type":"string","format":"uuid"},
+          "versionId": {"type":"string","format":"uuid"},
+          "name": {"type":"string","minLength":1,"maxLength":255},
+          "status": {"type":"string","enum":["PENDING","PROCESSING","READY","FAILED"]},
+          "embeddingStatus": {"type":"string","enum":["NOT_REQUESTED","PENDING","READY","FAILED"]},
+          "coverage": {"type":"string","enum":["UNKNOWN","FULL","PARTIAL"]},
+          "pagesWithoutText": {"type":"array","items":{"type":"integer","minimum":1}},
+          "errorCode": {
+            "type": "string",
+            "enum": ["INVALID_DOCUMENT","NO_EXTRACTABLE_TEXT","PAGE_LIMIT_EXCEEDED","PROCESSING_FAILED"]
+          }
+        },
+        "allOf": [
+          {
+            "if": {"properties":{"status":{"const":"FAILED"}}},
+            "then": {"required":["errorCode"]},
+            "else": {"not":{"required":["errorCode"]}}
+          },
+          {
+            "if": {"properties":{"coverage":{"const":"PARTIAL"}}},
+            "then": {"properties":{"pagesWithoutText":{"minItems":1,"uniqueItems":true}}},
+            "else": {"properties":{"pagesWithoutText":{"maxItems":0}}}
+          },
+          {
+            "if": {"properties":{"status":{"const":"READY"}}},
+            "then": {"properties":{"coverage":{"type":"string","enum":["FULL","PARTIAL"]}}}
+          }
+        ]
+      },
+      "Hit": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["source","location","text"],
+        "properties": {
+          "source": {"$ref":"#/components/schemas/Source"},
+          "location": {"$ref":"#/components/schemas/Location"},
+          "text": {"type":"string","minLength":1,"maxLength":8000}
+        }
+      }
+    },
+    "responses": {
+      "Error400": {
+        "description": "Entrada inválida",
+        "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+      },
+      "Error401": {
+        "description": "Sessão ausente ou expirada ou credencial inválida",
+        "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+      },
+      "Error403": {
+        "description": "Operação proibida",
+        "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+      },
+      "Error404": {
+        "description": "Recurso indisponível ou fora do escopo",
+        "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+      },
+      "Error429": {
+        "description": "Cota esgotada",
+        "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+      },
+      "Error500": {
+        "description": "Falha interna",
+        "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+      },
+      "Error503": {
+        "description": "Dependência indisponível",
+        "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+      },
+      "Error413": {
+        "description": "Arquivo excede o limite",
+        "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+      },
+      "Error415": {
+        "description": "Formato sem suporte",
+        "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+      },
+      "Error422": {
+        "description": "Arquivo inválido",
+        "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+      },
+      "Error409": {
+        "description": "Conflito de estado, versão ou idempotência",
+        "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+      }
+    }
+  }
+}

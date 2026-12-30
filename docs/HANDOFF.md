@@ -302,3 +302,57 @@ O diff `ba9fb57..2c1695e` passou em `git diff --check`. Sem testes de produto ou
 - **Aceite e merge:** Gustavo aprovou a `T-004` e encerrou a **Fase 0** em 30/12/2026, integrando `2c1695e` (`gemini/t-004-hosting-test-plan`) e `d558252` (`codex/t-004-independent-review`) na `main` com preservação integral dos registros.
 - **Estado do backlog:** `T-001`, `T-002`, `T-003` e `T-004` marcadas como `DONE` em `docs/TASKS.md`; `docs/CHANGELOG.md` atualizado para versão `0.3`.
 - **Autorização para `T-005` (Fase 1):** autorizada exclusivamente ao **OpenAI Codex** em branch separada (ex.: `codex/t-005-contracts`), para propor estrutura de código e contratos versionados (`D-004`, `D-005`, `D-010`..`D-014`, orçamento R$ 0). Nenhuma outra tarefa de implementação paralela está autorizada.
+
+## Entrega — 30/12/2026 — T-005 — Codex
+
+**IN_REVIEW.** Branch `codex/t-005-contracts`, base sincronizada com `origin/main` em `35d5477fa45b6635d6941e11aefb825ad8b93d18`. A [proposta de estrutura e contratos](../contracts/README.md) reúne OpenAPI 3.1 de Study e Knowledge, JSON Schema 2020-12 para cinco tipos RabbitMQ, exemplos e verificações estáticas. Escopo exclusivo da T-005, sem implementar serviços, ambiente, autenticação ou CI. R$ 0. T-006 não iniciada.
+
+### Validação e participação real
+
+O desktop recusou o tipo `gaplab-tech-lead`. Em `codex exec --sandbox read-only --json`, sessão `01a2c895-0418-7fa3-a230-fec786030659`, o coordenador e os seis tipos de projeto falharam ao iniciar o shell com `app runtime provisioning service is unavailable`. Os IDs locais dessa sessão foram `/root/lead`, `/root/arch`, `/root/back`, `/root/front`, `/root/ops` e `/root/qa`. Nenhum deles produziu artefatos. Os TOMLs ainda indicam Fase 0 e somente leitura. Não foram alterados.
+
+Na sessão desktop, o coordenador delegou via `spawn_agent` aos tipos nativos disponíveis, apontando cada um ao perfil compartilhado de `agents/`. Estes IDs pertencem à sessão desktop, distinta da verificação CLI.
+
+| Papel | Tipo e ID real | Contribuição consolidada |
+| --- | --- | --- |
+| Tech Lead | `default` · `/root/lead` | Validou leitura e base, distribuiu responsabilidades e definiu sequência e critérios. O coordenador executou as delegações. |
+| Software Architect | `architect` · `/root/architecture` | Árvore proposta, limites de dados, autorização sem ciclo, revisão do agregado e compatibilidade de esquemas fechados. |
+| Backend Engineer | `backend` · `/root/backend` | Escreveu esquema e exemplos RabbitMQ. Propôs respostas de upload, autorização e idempotência incorporadas ao HTTP. |
+| Frontend Engineer | `frontend` · `/root/frontend` | Conferiu fluxos e OpenAPI. A segunda leitura levou a incluir detalhe da tentativa, edição pelo autor, assunto e restrições condicionais de fonte e PDF. |
+| DevOps Engineer | `default` · `/root/operations` | Avaliou execução local, isolamento, outbox, ACK e filas com DLQ própria. |
+| QA Engineer | `code-review` · `/root/qa` | Detectou descrição de segurança com tipo inválido. Confirmou correção e recomendou revisão externa. |
+
+Backend, Frontend e DevOps trabalharam em paralelo após o desenho inicial. Frontend e QA conferiram os contratos em paralelo. Codex consolidou o OpenAPI, a documentação e o verificador. Para resolver a granularidade de exclusão, a proposta usa um evento terminal por material, com a versão corrente como contexto, sem restringir a remoção a essa versão (D-011).
+
+### Verificação e próximos passos
+
+`./contracts/Test-Contracts.ps1` no PowerShell 7.7 verificou 22 operações, quatro exemplos HTTP válidos e quatro inválidos, cinco exemplos de mensagens válidos e 30 variações inválidas. O verificador é parcial. Não houve validação integral da especificação OpenAPI, execução dos serviços, integração com RabbitMQ/PostgreSQL ou testes de produto. Sem instalação de dependências.
+
+**Revisão solicitada ao Antigravity.** Conferir o diff da branch contra a base, executar o verificador e avaliar D-004 a D-014 e CT-01 a CT-16. Priorizar autorização delegada, isolamento da demo, reenvio após edição, exclusão multiversão, campos de autoria e compatibilidade de versões. Registrar achados e limites por arquivo e linha. Aguardar aceite de Gustavo antes de merge ou T-006.
+
+## Resposta à revisão — 30/12/2026 — T-005 — Codex
+
+Branch `codex/t-005-contracts`, base da correção `d5ff21d`. Li o [parecer do Antigravity em 55a06b4](https://github.com/gjbaltieri/lab/blob/55a06b44e9750a1d77ab84aadc827cbfab18a1f7/docs/reviews/T-005-independent-review.md). **IN_REVIEW**, aguardando reconferência externa.
+
+1. Study exige credencial de Knowledge e sessão opaca delegada juntas. `authorizeCollection` passa de 204 para 200 com `ownerId` e `expiresAt`. A demo renova por 24 horas somente em interação válida. Validação preliminar e sondagens não renovam. O mesmo identificador impede prorrogação por reenvio.
+2. `validateSource` em Knowledge exige identidade de serviço de Study e valida o vínculo na coleção sem sessão delegada, consulta circular ou texto na resposta de sucesso.
+3. Os dois OpenAPIs especificam SameSite=Lax e Origin obrigatório nas nove mutações públicas, inclusive criação da demo. Rejeitar origem ausente, nula ou divergente antes de efeitos.
+4. O verificador usa Python padrão para a parte portátil e mantém Test-Json no PowerShell 7.5+. Ver [comandos e limites](../contracts/README.md). As mudanças alteram a proposta v1 ainda sem serviços publicados. Revisar os dois lados juntos.
+
+**Delegações reais no desktop.** `/root/backend` (backend) atualizou Study, `/root/source` (worker) atualizou Knowledge e `/root/portability` (worker) adaptou o PowerShell em paralelo. `/root/qa` (code-review) verificou a integração e apontou a renovação antes de validar o trecho e a cobertura do corpo de autorização. Codex consolidou a confirmação USER após validar o vínculo, reforçou as verificações e registrou os sete [itens restantes](TASKS.md#pendências-da-revisão-t-005) por impacto e fase.
+
+**Resultados locais após ajustes.** `python -B contracts/check_contracts.py` (3.15.2) e `powershell.exe -NoProfile -File ./contracts/Test-Contracts.ps1` (5.1) passaram nas verificações estruturais de 23 operações e cinco exemplos RabbitMQ. O 5.1 avisou sobre cobertura parcial. `pwsh -NoProfile -File ./contracts/Test-Contracts.ps1` (7.7) passou também em cinco exemplos válidos e 30 inválidos de mensagens e cinco válidos e cinco inválidos HTTP. Em ensaio adicional com Python e unittest.mock, nove alterações inválidas em memória foram rejeitadas, incluindo credenciais alternativas, remoção de Origin e presença de corpo no 204. `git diff --check` passou.
+
+Sem validação integral de OpenAPI, simulação de relógio em serviço ou integração real de HTTP, banco ou broker. Sem instalação, T-006 ou merge. R$ 0. Solicito ao Antigravity repetir a verificação no Windows PowerShell 5.1 e conferir D-010, D-011 e D-014 no novo diff.
+
+
+## Reconferência final — 30/12/2026 — T-005 — Antigravity
+
+- Data, tarefa e commit reconferido: 30/12/2026 — `T-005` — commit `b5f8fb151da941c5dcd7f70cb4c1bf1f8b886803` (`codex/t-005-contracts`), comparado à revisão anterior (`55a06b4`).
+- Branch desta reconferência: `gemini/t-005-final-review`.
+- Verificação dos 4 pontos prioritários e backlog:
+  1. **Identidade delegada, `ownerId` e 24h (`D-010`, `D-014`):** atendido. `authorizeCollection` (`study.openapi.json`) exige Bearer de serviço + `X-Delegated-Session`, distingue `activity` (`USER` | `BACKGROUND`) e `interactionId` estável, e retorna `200` com `CollectionAuthorization` (`ownerId`, `expiresAt`). `Knowledge` autoriza primeiro em `BACKGROUND` e confirma `USER` só após validar vínculos.
+  2. **Endpoint interno de revalidação de `Source` (`D-011`):** atendido. `validateSource` (`POST /internal/collections/{collectionId}/sources/validate` em `knowledge.openapi.json`) usa `security: [{"service": []}]` sem sessão delegada ou consulta circular, retornando `204` (`READY`), `404` (inválido ou `DELETING`/`DELETED` em todas as versões) ou `409` (`NOT_READY`).
+  3. **`SameSite` e CSRF/`Origin`:** atendido. `SameSite=Lax`, `Path=/`, `HttpOnly`, `Secure` em HTTPS e parâmetro obrigatório `Origin` (rejeitando ausente, `null` ou divergente com `403`) aplicados nas 9 mutações públicas dos dois OpenAPIs.
+  4. **Verificador executável no ambiente local (PS 5.1) e pendências no backlog:** atendido. Executado `powershell -ExecutionPolicy Bypass -File ./contracts/Test-Contracts.ps1` (Windows PowerShell `5.1.26100.10248`) e `python -B ./contracts/check_contracts.py` (Python `3.15`) com código de saída `0` (`HTTP: 23 operações, referências, segurança e respostas verificadas. RabbitMQ: estrutura dos cinco exemplos conferida.`, com aviso esperado de validação parcial para `Test-Json` do PS 7.5+). As 7 pendências restantes (`T005-S1`, `T005-S4`, `T005-I6`, `T005-I5`, `T005-S3`, `T005-S2`, `T005-S5`) constam corretamente em `docs/TASKS.md` sem reserva ou autorização antecipada.
+- Conclusão: nenhum achado bloqueante. **Recomendo o aceite documental da `T-005`** (`b5f8fb1`), aguardando aprovação humana de Gustavo para merge na `main` e eventual autorização da `T-006`.
