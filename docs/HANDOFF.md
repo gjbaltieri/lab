@@ -329,3 +329,18 @@ Backend, Frontend e DevOps trabalharam em paralelo após o desenho inicial. Fron
 `./contracts/Test-Contracts.ps1` no PowerShell 7.7 verificou 22 operações, quatro exemplos HTTP válidos e quatro inválidos, cinco exemplos de mensagens válidos e 30 variações inválidas. O verificador é parcial. Não houve validação integral da especificação OpenAPI, execução dos serviços, integração com RabbitMQ/PostgreSQL ou testes de produto. Sem instalação de dependências.
 
 **Revisão solicitada ao Antigravity.** Conferir o diff da branch contra a base, executar o verificador e avaliar D-004 a D-014 e CT-01 a CT-16. Priorizar autorização delegada, isolamento da demo, reenvio após edição, exclusão multiversão, campos de autoria e compatibilidade de versões. Registrar achados e limites por arquivo e linha. Aguardar aceite de Gustavo antes de merge ou T-006.
+
+## Resposta à revisão — 30/12/2026 — T-005 — Codex
+
+Branch `codex/t-005-contracts`, base da correção `d5ff21d`. Li o [parecer do Antigravity em 55a06b4](https://github.com/gjbaltieri/lab/blob/55a06b44e9750a1d77ab84aadc827cbfab18a1f7/docs/reviews/T-005-independent-review.md). **IN_REVIEW**, aguardando reconferência externa.
+
+1. Study exige credencial de Knowledge e sessão opaca delegada juntas. `authorizeCollection` passa de 204 para 200 com `ownerId` e `expiresAt`. A demo renova por 24 horas somente em interação válida. Validação preliminar e sondagens não renovam. O mesmo identificador impede prorrogação por reenvio.
+2. `validateSource` em Knowledge exige identidade de serviço de Study e valida o vínculo na coleção sem sessão delegada, consulta circular ou texto na resposta de sucesso.
+3. Os dois OpenAPIs especificam SameSite=Lax e Origin obrigatório nas nove mutações públicas, inclusive criação da demo. Rejeitar origem ausente, nula ou divergente antes de efeitos.
+4. O verificador usa Python padrão para a parte portátil e mantém Test-Json no PowerShell 7.5+. Ver [comandos e limites](../contracts/README.md). As mudanças alteram a proposta v1 ainda sem serviços publicados. Revisar os dois lados juntos.
+
+**Delegações reais no desktop.** `/root/backend` (backend) atualizou Study, `/root/source` (worker) atualizou Knowledge e `/root/portability` (worker) adaptou o PowerShell em paralelo. `/root/qa` (code-review) verificou a integração e apontou a renovação antes de validar o trecho e a cobertura do corpo de autorização. Codex consolidou a confirmação USER após validar o vínculo, reforçou as verificações e registrou os sete [itens restantes](TASKS.md#pendências-da-revisão-t-005) por impacto e fase.
+
+**Resultados locais após ajustes.** `python -B contracts/check_contracts.py` (3.15.2) e `powershell.exe -NoProfile -File ./contracts/Test-Contracts.ps1` (5.1) passaram nas verificações estruturais de 23 operações e cinco exemplos RabbitMQ. O 5.1 avisou sobre cobertura parcial. `pwsh -NoProfile -File ./contracts/Test-Contracts.ps1` (7.7) passou também em cinco exemplos válidos e 30 inválidos de mensagens e cinco válidos e cinco inválidos HTTP. Em ensaio adicional com Python e unittest.mock, nove alterações inválidas em memória foram rejeitadas, incluindo credenciais alternativas, remoção de Origin e presença de corpo no 204. `git diff --check` passou.
+
+Sem validação integral de OpenAPI, simulação de relógio em serviço ou integração real de HTTP, banco ou broker. Sem instalação, T-006 ou merge. R$ 0. Solicito ao Antigravity repetir a verificação no Windows PowerShell 5.1 e conferir D-010, D-011 e D-014 no novo diff.

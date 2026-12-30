@@ -3,11 +3,35 @@
   "info": {
     "title": "GapLab — Knowledge",
     "version": "1.0.0",
-    "description": "Proposta T-005. IDs opacos. Datas e horas em UTC. Limites de campos propostos para revisão."
+    "description": "Proposta T-005. IDs opacos. Datas e horas em UTC. Nas rotas públicas, Knowledge extrai a sessão opaca do cookie gaplab_session e chama authorizeCollection de Study com X-Delegated-Session e sua própria credencial Bearer de serviço. Ignora identidade e delegação fornecidas pelo cliente. Knowledge gera interactionId estável em reenvios. Para operações com vínculo a material, versão ou trecho, autoriza primeiro como BACKGROUND e só confirma USER com o mesmo interactionId após validar o vínculo e antes de liberar dados. Falha de validação ou sondagem não gera confirmação. Só uma nova autorização USER válida renova a demo por 24 horas em Study."
   },
   "servers": [{"url":"/knowledge/v1"}],
   "security": [{"session":[]}],
   "paths": {
+    "/internal/collections/{collectionId}/sources/validate": {
+      "post": {
+        "operationId": "validateSource",
+        "summary": "Revalida a fonte sem devolver o texto do trecho",
+        "description": "Somente Study autenticado como serviço, após autorizar o acesso do usuário à coleção. Study não delega a sessão. Knowledge verifica o vínculo entre coleção, material, versão e trecho e o estado da versão sem consultar Study. Retorna 404 se o vínculo for inválido ou a fonte estiver indisponível, inclusive durante e após a exclusão do material em todas as versões. Para uma versão acessível que ainda não esteja pronta, retorna 409 (NOT_READY).",
+        "security": [{"service":[]}],
+        "parameters": [{"in":"path","name":"collectionId","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Source"}}}
+        },
+        "responses": {
+          "204": {"description":"Fonte válida na versão READY, sem conteúdo"},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        }
+      }
+    },
     "/collections/{collectionId}/materials": {
       "get": {
         "operationId": "listMaterials",
@@ -57,7 +81,10 @@
           "500": {"$ref":"#/components/responses/Error500"},
           "503": {"$ref":"#/components/responses/Error503"}
         },
-        "parameters": [{"in":"path","name":"collectionId","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "parameters": [
+          {"in":"path","name":"collectionId","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"$ref":"#/components/parameters/Origin"}
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -149,7 +176,8 @@
         },
         "parameters": [
           {"in":"path","name":"collectionId","required":true,"schema":{"type":"string","format":"uuid"}},
-          {"in":"path","name":"materialId","required":true,"schema":{"type":"string","format":"uuid"}}
+          {"in":"path","name":"materialId","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"$ref":"#/components/parameters/Origin"}
         ]
       }
     },
@@ -182,7 +210,10 @@
           "500": {"$ref":"#/components/responses/Error500"},
           "503": {"$ref":"#/components/responses/Error503"}
         },
-        "parameters": [{"in":"path","name":"collectionId","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "parameters": [
+          {"in":"path","name":"collectionId","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"$ref":"#/components/parameters/Origin"}
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -203,7 +234,24 @@
     }
   },
   "components": {
-    "securitySchemes": {"session":{"type":"apiKey","in":"cookie","name":"gaplab_session"}},
+    "securitySchemes": {
+      "session": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "gaplab_session",
+        "description": "Cookie de sessão emitido por Study com SameSite=Lax; Path=/; HttpOnly; Secure em HTTPS."
+      },
+      "service": {"type":"http","scheme":"bearer"}
+    },
+    "parameters": {
+      "Origin": {
+        "in": "header",
+        "name": "Origin",
+        "required": true,
+        "schema": {"type":"string","minLength":1,"not":{"const":"null"}},
+        "description": "Proteção CSRF. Exigir correspondência exata com a origem pública configurada. Se Origin estiver ausente, for null ou divergir, retornar 403 sem efeito, antes de delegar a sessão."
+      }
+    },
     "schemas": {
       "Error": {
         "type": "object",

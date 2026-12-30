@@ -11,6 +11,8 @@
     "/demo-sessions": {
       "post": {
         "operationId": "startDemo",
+        "parameters": [{"$ref":"#/components/parameters/Origin"}],
+        "description": "Cria uma sessão isolada com validade inicial de 24 horas.",
         "summary": "Cria sessão isolada de demonstração",
         "responses": {
           "201": {
@@ -19,7 +21,7 @@
             "headers": {
               "Set-Cookie": {
                 "required": true,
-                "description": "gaplab_session com HttpOnly, SameSite e Secure em HTTPS",
+                "description": "Cookie opaco gaplab_session com SameSite=Lax, Path=/, HttpOnly e Secure em HTTPS.",
                 "schema": {"type":"string","minLength":1,"maxLength":4096}
               }
             }
@@ -38,6 +40,7 @@
     "/session": {
       "get": {
         "operationId": "getSession",
+        "description": "Uma consulta válida do usuário renova a sessão DEMO por 24 horas e retorna expiresAt atualizado. Não usar para sondagem automática (polling).",
         "summary": "Consulta sessão e sua validade",
         "responses": {
           "200": {
@@ -55,6 +58,7 @@
       },
       "delete": {
         "operationId": "endSession",
+        "parameters": [{"$ref":"#/components/parameters/Origin"}],
         "summary": "Invalida a sessão atual",
         "responses": {
           "204": {"description":"Sem conteúdo"},
@@ -88,6 +92,7 @@
       },
       "post": {
         "operationId": "createCollection",
+        "parameters": [{"$ref":"#/components/parameters/Origin"}],
         "summary": "Cria coleção privada do estudante autenticado",
         "responses": {
           "201": {
@@ -120,9 +125,13 @@
     "/internal/collections/{collectionId}/authorization": {
       "post": {
         "operationId": "authorizeCollection",
-        "summary": "Somente Knowledge. Retorna 204 se a ação for permitida",
+        "summary": "Autoriza a ação de Knowledge na coleção em nome da sessão delegada",
+        "description": "Somente no canal interno. Study exige a credencial de Knowledge e a sessão delegada. Verifica a expiração e a permissão sem consultar Knowledge. Na primeira autorização USER por sessão e interactionId, a demo expira 24 horas após a interação. BACKGROUND, repetições, solicitações inválidas ou negadas e sessões expiradas não renovam a validade.",
         "responses": {
-          "204": {"description":"Sem conteúdo"},
+          "200": {
+            "description": "Ação autorizada. Retorna o proprietário da coleção e a validade atual da sessão.",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/CollectionAuthorization"}}}
+          },
           "400": {"$ref":"#/components/responses/Error400"},
           "401": {"$ref":"#/components/responses/Error401"},
           "403": {"$ref":"#/components/responses/Error403"},
@@ -132,7 +141,7 @@
           "503": {"$ref":"#/components/responses/Error503"}
         },
         "parameters": [{"in":"path","name":"collectionId","required":true,"schema":{"type":"string","format":"uuid"}}],
-        "security": [{"service":[]}],
+        "security": [{"service":[],"delegatedSession":[]}],
         "requestBody": {
           "required": true,
           "content": {
@@ -140,8 +149,12 @@
               "schema": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["action"],
-                "properties": {"action":{"type":"string","enum":["READ","UPLOAD","DELETE"]}}
+                "required": ["action","activity","interactionId"],
+                "properties": {
+                  "action": {"type":"string","enum":["READ","UPLOAD","DELETE"]},
+                  "activity": {"type":"string","enum":["USER","BACKGROUND"],"description":"BACKGROUND verifica permissão sem renovar nem consumir a confirmação USER. Usar para sondagens e antes de verificar vínculos. USER confirma interação válida após as verificações de Knowledge."},
+                  "interactionId": {"type":"string","format":"uuid","description":"Gerado por Knowledge e preservado em repetições internas da mesma interação."}
+                }
               }
             }
           }
@@ -183,7 +196,10 @@
           "500": {"$ref":"#/components/responses/Error500"},
           "503": {"$ref":"#/components/responses/Error503"}
         },
-        "parameters": [{"in":"path","name":"collectionId","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "parameters": [
+          {"$ref":"#/components/parameters/Origin"},
+          {"in":"path","name":"collectionId","required":true,"schema":{"type":"string","format":"uuid"}}
+        ],
         "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExerciseInput"}}}}
       }
     },
@@ -206,6 +222,7 @@
           "503": {"$ref":"#/components/responses/Error503"}
         },
         "parameters": [
+          {"$ref":"#/components/parameters/Origin"},
           {"in":"path","name":"collectionId","required":true,"schema":{"type":"string","format":"uuid"}},
           {"in":"path","name":"exerciseId","required":true,"schema":{"type":"string","format":"uuid"}}
         ],
@@ -246,6 +263,7 @@
           "503": {"$ref":"#/components/responses/Error503"}
         },
         "parameters": [
+          {"$ref":"#/components/parameters/Origin"},
           {"in":"path","name":"collectionId","required":true,"schema":{"type":"string","format":"uuid"}},
           {"in":"path","name":"exerciseId","required":true,"schema":{"type":"string","format":"uuid"}},
           {"name":"Idempotency-Key","in":"header","required":true,"schema":{"type":"string","format":"uuid"}}
@@ -432,12 +450,32 @@
     }
   },
   "components": {
+    "parameters": {
+      "Origin": {
+        "in": "header",
+        "name": "Origin",
+        "required": true,
+        "description": "Proteção CSRF. Exigir correspondência exata com a origem pública configurada. Se ausente, null ou divergente, responder 403 sem efeitos, inclusive sem criar ou renovar sessão.",
+        "schema": {"type":"string","minLength":1,"not":{"const":"null"}}
+      }
+    },
     "securitySchemes": {
-      "session": {"type":"apiKey","in":"cookie","name":"gaplab_session"},
+      "session": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "gaplab_session",
+        "description": "Cookie opaco com SameSite=Lax, Path=/, HttpOnly e Secure em HTTPS. Study verifica a expiração antes de renovar a sessão DEMO por 24 horas uma única vez por interação válida e autorizada do usuário, inclusive via Knowledge. Não renovar em sondagens automáticas, solicitações inválidas ou negadas, encerramento ou expiração."
+      },
       "service": {
         "type": "http",
         "scheme": "bearer",
-        "description": "Credencial interna de Knowledge com contexto delegado verificável da sessão. Nunca enviada ao navegador."
+        "description": "Credencial interna de Knowledge, independente da sessão delegada. Nunca enviada ao navegador."
+      },
+      "delegatedSession": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Delegated-Session",
+        "description": "Knowledge extrai o valor opaco do cookie gaplab_session e envia este cabeçalho apenas no canal interno autenticado. Nunca aceitar o cabeçalho do navegador nem registrar seu valor."
       }
     },
     "schemas": {
@@ -478,6 +516,15 @@
           "materialId": {"type":"string","format":"uuid"},
           "versionId": {"type":"string","format":"uuid"},
           "chunkId": {"type":"string","format":"uuid"}
+        }
+      },
+      "CollectionAuthorization": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ownerId","expiresAt"],
+        "properties": {
+          "ownerId": {"type":"string","format":"uuid","description":"Identificador opaco do proprietário da coleção, inclusive pública, para cotas e deduplicação em Knowledge."},
+          "expiresAt": {"type":"string","format":"date-time","pattern":"Z$","description":"Expiração da sessão em UTC após eventual renovação."}
         }
       },
       "Session": {

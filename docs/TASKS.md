@@ -16,6 +16,20 @@ Estados: `TODO`, `IN_PROGRESS`, `IN_REVIEW`, `BLOCKED`, `DONE`. A reserva deve s
 | T-009 | 4 | Busca híbrida, benchmark e resiliência | A definir | T-007, T-008 | TODO |
 | T-010 | 5 | Validar e publicar piloto gratuito | A definir | T-004, T-009 e aprovação | TODO |
 
+## Pendências da revisão T-005
+
+Referência [55a06b4, seção 3](https://github.com/gjbaltieri/lab/blob/55a06b44e9750a1d77ab84aadc827cbfab18a1f7/docs/reviews/T-005-independent-review.md). Itens para planejamento, sem reserva ou autorização de execução.
+
+| ID | Impacto | Fase e tarefa sugerida | Pendência e critério de aceite |
+| --- | --- | --- | --- |
+| T005-S1 | Alto · segurança | 1 · T-006 | Bloquear ambos os prefixos internos no ingresso público. Testar negação pelo navegador e acesso apenas pela identidade de serviço prevista. |
+| T005-S4 | Alto · sessão | 1 · T-006 | Declarar limpeza de Set-Cookie em endSession com mesmo nome e caminho, expiração imediata e invalidação no servidor. Rejeitar reutilização. |
+| T005-I6 | Alto · regressão | 1 · T-006 | Completar validação OpenAPI, resolver referências de schemas sem injeção manual e verificar topologia, roteamento e DLQs. Já cobertos na T-005 os estados NONE, respostas de erro e equivalência de Error. |
+| T005-I5 | Médio · evolução | 1 · T-006, antes da primeira extensão | Definir política de compatibilidade para objetos fechados e schemaVersion. Testar produtor novo com consumidor anterior e exigir versão paralela se incompatível, inclusive para metadados vetoriais da Fase 4. |
+| T005-S3 | Médio · recuperação | 2 · T-007 | Declarar Retry-After opcional em Error429 e Error503 de ambas as APIs e testar espera com e sem indicação do servidor. |
+| T005-S2 | Alto · privacidade | 3 · T-008 | Explicitar em getExerciseForEdit que source é omitido para material removido. Verificar edição sem reintroduzir referências excluídas. |
+| T005-S5 | Médio · consistência | 3 · T-008 | Definir 409 em createExercise para fonte em DELETING, sem expor recursos alheios. Testar a disputa entre autoria e exclusão. |
+
 ## Reserva de tarefa
 
 - ID:
