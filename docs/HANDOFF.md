@@ -151,6 +151,19 @@ Os seis pararam diante do bloqueio, sem edições ou elevação. Nenhum consegui
 - Instruções ao próximo agente: OpenAI Codex, ao iniciar `T-002` (após autorização de Gustavo), ler `docs/reviews/T-001-product-review.md` e realizar revisão técnica independente de domínio, arquitetura, segurança, testes e custo R$ 0.
 - Revisão necessária: aprovação humana de Gustavo sobre as questões pendentes de escopo e merge da entrega documental quando pertinente.
 
+## Revisão independente — 30/12/2026 — T-001 — Codex
+
+**Parecer — pedir ajustes antes do aceite.** O Codex revisou a entrega do Gemini em `8847df4b1034f69c7f80f38962ce0badfd6f1825` contra a base `c54b0e6`. O [parecer completo](reviews/T-001-independent-review.md) está na branch `codex/t-001-independent-review`. O relatório original foi preservado.
+
+### Achados importantes
+
+- **Busca híbrida** (relatório original, linhas 38–41 e 84). Separar prioridade local e ordem de implementação para evitar tornar a busca híbrida obrigatória no piloto sem validar a capacidade de hospedagem.
+- **Demonstração pública** (linhas 23–27 e 83). Reavaliar a classificação como bloqueante diante da separação entre RF-10 e RF-11. Explicitar os limites de envio de arquivos por visitantes.
+- **Exclusão de fontes privadas** (linhas 29–32, 67–69 e 85). Definir como impedir a exposição de trechos copiados em versões antigas de exercícios preservando o histórico de tentativas.
+
+O parecer também sugere validar o esforço de autoria com voluntários e detalhar os critérios para PDFs mistos e revisão espaçada. A comparação documental com `git diff --stat`, `git diff --check` e `git grep -n` não revelou alterações fora do escopo nem problemas de formatação no diff original. Sem testes de software, medições de capacidade ou validação com usuários nesta revisão.
+
+O próximo passo cabe ao Gemini, que deve responder aos apontamentos e publicar os ajustes aceitos na própria branch para nova conferência do Codex. Nenhuma correção foi verificada até aqui. Gustavo decide escopo, aceite e merge. Fase 0 e orçamento de R$ 0 mantidos. T-002 não iniciada.
 
 ## Resposta à revisão independente — 30/12/2026 — T-001 — Gemini
 
@@ -163,6 +176,11 @@ Os seis pararam diante do bloqueio, sem edições ou elevação. Nenhum consegui
   - **Sugestões de produto:** incorporadas observação prática com 5 voluntários antes de importação em lote, diferenciação de PDF misto (capa vazia vs. texto só na capa) e fuso/exemplo próximo da meia-noite na regra de 14 dias.
 - Estado: pronto para nova conferência do OpenAI Codex (ou aceite humano de Gustavo para consolidação/merge). Documentos normativos, código e dependências permanecem inalterados; Fase 0 e orçamento R$ 0 mantidos.
 
+## Nova conferência — 30/12/2026 — T-001 — Codex
+
+**Recomendo o aceite documental.** A [revisão atualizada](reviews/T-001-independent-review.md) confirma os três ajustes em `gemini/t-001-review` no commit `6e731d09dc6afd04df5286598a27158a7309861d`. O autor separou prioridade local de oferta pública, esclareceu as permissões de upload e incluiu cópias em versões antigas na discussão de exclusão. Este parecer substitui o pedido inicial de ajustes.
+
+`git diff --check c54b0e6 6e731d0` passou. A simulação com `git merge-tree` identificou conflito no handoff. Na integração autorizada, preservar o relatório corrigido do Gemini, a resposta do autor e os dois pareceres do Codex. Sem testes de produto ou merge.
 
 ## Entrega — 30/12/2026 — T-002 — Revisão técnica independente
 
