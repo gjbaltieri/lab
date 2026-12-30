@@ -372,3 +372,28 @@ Sem validação integral de OpenAPI, simulação de relógio em serviço ou inte
 
 - **Aceite e merge:** Gustavo aprovou a `T-005` em 30/12/2026 e autorizou o início da `T-006`. Integradas na `main` as entregas `b5f8fb1` (`codex/t-005-contracts`), `55a06b4` (`gemini/t-005-independent-review`) e `cd25284` (`gemini/t-005-final-review`).
 - **Estado do backlog:** `T-005` marcada como `DONE`; `T-006` iniciada em `IN_PROGRESS` pelo Gemini / Antigravity na branch `gemini/t-006-foundation`, respeitando orçamento R$ 0 e pendências `T005-S1`, `T005-S4`, `T005-I6` e `T005-I5`.
+
+
+## Entrega — 30/12/2026 — T-006 — Ambiente local, CI, isolamento e autenticação
+
+- Data, tarefa e agente autor: 30/12/2026 — `T-006` (Fase 1) — Gemini / Antigravity.
+- Branch e commit-base: `gemini/t-006-foundation`, base `d0385ac` (`main`).
+- Estado: entregue para revisão independente do OpenAI Codex (`IN_REVIEW` em `docs/TASKS.md`).
+- Objetivo e requisitos relacionados: fundação local reproduzível (`D-004`, `D-005`), isolamento de bancos, bloqueio de rotas internas no proxy (`T005-S1`), limpeza de cookie em `endSession` (`T005-S4`), política de evolução (`T005-I5`), verificador ampliado (`T005-I6`), autenticação simples (`D-010`), expiração de 24h (`D-014`) e CI gratuito no GitHub Actions (`RNF-01`, `RNF-05`).
+- Mudanças realizadas e arquivos:
+  - `contracts/http/v1/study.openapi.json`, `contracts/README.md`, `contracts/check_contracts.py` (atendendo `T005-S4`, `T005-I5`, `T005-I6`).
+  - `infra/local/docker-compose.yml`, `infra/local/.env.example`, `infra/local/postgres/01-init-dbs.sh`, `infra/local/nginx/default.conf` (dois bancos isolados + `pgvector`, RabbitMQ interno, Nginx bloqueando `/study/v1/internal/*` e `/knowledge/v1/internal/*` com `403`, removendo `X-Delegated-Session` externo).
+  - `services/study/` (`package.json`, `tsconfig.json`, `Dockerfile`, `migrations/001_init.sql`, `src/{auth,store,app,server}.ts`, `tests/study.test.ts`).
+  - `services/knowledge/` (`requirements.txt`, `Dockerfile.api`, `Dockerfile.worker`, `migrations/001_init.sql`, `src/api/app.py`, `src/worker/main.py`, `tests/test_knowledge.py`).
+  - `apps/web/` (`package.json`, `tsconfig.json`, `vite.config.ts`, `index.html`, `src/{main,App}.tsx`, `Dockerfile`).
+  - `.github/workflows/ci.yml` (pipeline gratuito em `ubuntu-latest`).
+- Comandos e resultados de verificação reais:
+  - `powershell -ExecutionPolicy Bypass -File ./contracts/Test-Contracts.ps1`: exit 0 (`HTTP: 23 operações...`, `RabbitMQ: estrutura dos cinco exemplos conferida.`).
+  - `docker compose -f infra/local/docker-compose.yml config --quiet`: exit 0 (`COMPOSE_CONFIG_OK`).
+  - `services/study`: `npm run typecheck` (`tsc --noEmit`) OK; `npm test` (`node --test tests/study.test.ts`) — **5/5 passaram**.
+  - `services/knowledge`: `.venv\Scripts\python.exe -m unittest discover -s tests -p "test_*.py" -v` — **5/5 passaram**.
+  - `apps/web`: `npm run typecheck` OK; `npm run build` (`vite build`) OK.
+- Limitações e testes não executados:
+  - `docker info` falhou porque o daemon do Docker Desktop não estava em execução nesta máquina Windows (`//./pipe/dockerDesktopLinuxEngine` indisponível). Portanto, a subida real (`docker compose up`), o teste negativo de credencial cruzada no PostgreSQL em runtime e o smoke test de rede no Nginx/RabbitMQ precisam ser executados pelo revisor/ambiente com Docker ativo antes do aceite final.
+- Riscos e custo: orçamento R$ 0 mantido; apenas bibliotecas OSS locais e GitHub Actions gratuito.
+- Revisão necessária: revisão independente pelo **OpenAI Codex** (verificando código, isolamento, segurança, CI e executando `docker compose up` se o daemon estiver ativo) antes do aceite de Gustavo e início da `T-007`.

@@ -61,7 +61,16 @@
         "parameters": [{"$ref":"#/components/parameters/Origin"}],
         "summary": "Invalida a sessão atual",
         "responses": {
-          "204": {"description":"Sem conteúdo"},
+          "204": {
+            "description": "Sessão invalidada no servidor e cookie expirado",
+            "headers": {
+              "Set-Cookie": {
+                "required": true,
+                "description": "Limpeza obrigatória: gaplab_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax; Secure em HTTPS",
+                "schema": {"type":"string"}
+              }
+            }
+          },
           "400": {"$ref":"#/components/responses/Error400"},
           "401": {"$ref":"#/components/responses/Error401"},
           "403": {"$ref":"#/components/responses/Error403"},
