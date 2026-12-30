@@ -1,6 +1,6 @@
 # Backlog e controle de trabalho
 
-Estado: Fase 0 em andamento (`T-001`, `T-002` e `T-003` concluídas e integradas em `main`; `T-004` pronta para início).
+Estado: Fase 0 em andamento (`T-001`, `T-002` e `T-003` concluídas em `main`; `T-004` em revisão documental `IN_REVIEW`).
 Estados: `TODO`, `IN_PROGRESS`, `IN_REVIEW`, `BLOCKED`, `DONE`. A reserva deve ser autorizada pelo usuário; atualizar uma tarefa antes de abrir outra que toque no mesmo escopo.
 
 | ID | Fase | Tarefa | Responsável sugerido | Depende de | Estado |

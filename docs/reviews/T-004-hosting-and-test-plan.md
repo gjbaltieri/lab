@@ -1,69 +1,103 @@
 # T-004 — Análise de Hospedagem Gratuita, Cotas e Plano de Teste
 
 - **Tarefa:** `T-004` (Fase 0 — Descoberta)
-- **Responsáveis:** Gemini / Antigravity com subagentes **DevOps Engineer** (`80feef4b-5c7c-4b8c-9789-2f39e568e8e5`) e **QA Engineer** (`96a95278-0280-446b-94a7-d10c7292847e`)
+- **Responsáveis:** Gemini / Antigravity (com subagentes DevOps `80feef4b-5c7c-4b8c-9789-2f39e568e8e5` e QA `96a95278-0280-446b-94a7-d10c7292847e`; revisada após parecer independente do Codex)
 - **Data da verificação:** 30/12/2026
 - **Branch:** `gemini/t-004-hosting-test-plan` (base `main` em `ba9fb57`)
-- **Restrições:** Orçamento **R$ 0** (`D-001`), nenhuma conta criada, nenhum deploy realizado, Fase 0 mantida.
+- **Restrições:** Orçamento **R$ 0** (`D-001`), nenhuma conta criada, nenhum deploy realizado, arquitetura aprovada (`D-004`..`D-014`) preservada, Fase 0 mantida.
+
+> **Nota de escopo:** Este documento é uma análise técnica e proposta de validação. Sua aprovação **não** autoriza criação de contas, publicação/deploy nem início da Fase 1 (`T-005`). Cotas publicadas não comprovam disponibilidade na conta, compatibilidade técnica ou consumo real até o teste prático no ambiente isolado.
 
 ---
 
-## 1. Matriz Comparativa de Hospedagem e Cotas (Orçamento R$ 0)
+## 1. Separação Clara: Ambiente Local (Fases 1–4) vs. Piloto Público (Fase 5)
 
-| Componente | Candidato(s) | Limites verificados (30/12/2026) | Comportamento ao exceder | Risco de cobrança | Adequação à stack (`D-005`) |
+| Dimensão | Desenvolvimento e Testes Locais (Fases 1–4) | Piloto Público (Fase 5 — `T-010`) |
+| --- | --- | --- |
+| **Dependência de nuvem** | **Nenhuma** (apenas GitHub Actions para CI gratuito e download autorizado de dependências/modelos). | Requer provedores R$ 0 validados no **Gate de Hospedagem** (`docs/ROADMAP.md`). |
+| **Componentes** | Docker Compose completo (`D-005`): React SPA, Study API (Node/TS), Knowledge API + Worker (Python/FastAPI), PostgreSQL (`Study DB` + `Knowledge DB` + `pgvector`), RabbitMQ e volume local persistente. | Depende de validação de cotas, transferência, disco/object storage e ciclo de vida de worker sem cobrança automática. |
+| **Bloqueio atual** | **Nenhum.** As Fases 1 a 4 podem ser desenvolvidas e testadas integralmente em máquina local. | **Viabilidade pública pendente** de homologação prática em conta sem meio de pagamento (ver Seções 2–4). |
+
+---
+
+## 2. Matriz Comparativa de Hospedagem, Cotas e Risco de Cobrança (30/12/2026)
+
+| Componente | Provedor / Plano | Fonte oficial | Escopo e limites publicados | Tráfego / Egress e Builds | Comportamento ao exceder e Risco de cobrança |
 | --- | --- | --- | --- | --- | --- |
-| **Frontend (React + TS)** | **Cloudflare Pages** | Banda e reqs estáticas ilimitadas; 500 builds/mês; 20.000 arquivos/deploy; 25 MiB/arquivo. | *Fail-closed* (erro ao atingir limite). | **Zero** (sem cartão; sem cobrança automática). | **Alta.** Atende integralmente ao SPA. |
-| **Study API (Node.js + TS)** | **Render Free Web Service** | 750 h/mês por *workspace*; spin-down após 15 min (cold start de segundos a 1 min); sem disco persistente. | Suspende serviço até o próximo ciclo mensal. | **Zero** (plano Free). | **Média.** Roda Node/TS padrão, mas pool de 750 h/mês é compartilhado e cold start afeta timeouts de autorização (`D-010`). |
-| **Study API (alt.)** | **Cloudflare Workers** | 100.000 req/dia; 10 ms CPU/invocação; 128 MB RAM. | Erro/bloqueio por cota. | **Zero**. | **Baixa/Média.** Exige adaptação para runtime V8/Workers, divergindo do Compose local. |
-| **Knowledge API + Worker (Python)** | **Render Free Web Service** | 750 h/mês por *workspace*; spin-down após 15 min; sem disco persistente; RAM/CPU restritas. | Suspende serviço; spin-down derruba consumo contínuo. | **Zero**. | **Inadequada para stack completa.** Spin-down derruba worker RabbitMQ; compete pelas 750 h/mês; risco de OOM com embeddings locais. |
-| **PostgreSQL + `pgvector`** | **Neon Free** | Permanente, sem cartão; 1 GB/projeto (até 100 projetos); 100 CU-h/mês (até 2 CU / ~8 GB RAM ativo); scale-to-zero em 5 min sem expirar. | Suspende compute ao atingir 100 CU-h/mês. | **Zero** (sem cartão). | **Alta.** Permite isolamento entre `Study DB` e `Knowledge DB` (`D-004`) com `pgvector` nativo. |
-| **PostgreSQL (alt.)** | **Supabase Free** | Sem cartão; 500 MB DB; 500 MB RAM (Nano); máx. 2 projetos ativos; pausa após 7 dias inativo. | Pausa/bloqueio por limite ou inatividade. | **Zero** (sem cartão). | **Média.** Mais restritivo em espaço e pausa de 7 dias que o Neon Free. |
-| **PostgreSQL (alt.)** | **Render Free PostgreSQL** | 1 GB; expira após **30 dias** (+ 14 dias de graça antes da exclusão); sem backups automáticos. | Exclusão permanente após expiração. | **Zero**. | **Inadequada.** Incompatível com piloto contínuo. |
-| **RabbitMQ (`D-005`)** | **CloudAMQP (Little Lemur)** | Sem cartão; 1.000.000 msgs/mês; 20 conexões simultâneas; 100 filas; 10.000 msgs em fila; TTL 28 dias fila ociosa; purge após 2 meses sem tráfego. | Bloqueia publicação ao atingir cota. | **Zero** (sem cartão; sem cobrança automática). | **Alta** para baixo volume/piloto. Exige controle estrito de conexões (<= 20). |
-| **Storage de PDFs (`D-007`, `D-011`)** | **Nenhum provedor validado** | Render Free não possui disco persistente; Neon/Supabase DB não substituem object storage de binários. | Perda de arquivos em restart/spin-down no Render. | N/A | **Lacuna crítica.** Impede persistência durável de PDFs privados em nuvem gratuita no momento. |
-| **CI (GitHub Actions)** | **GitHub Actions** | Público: minutos ilimitados. Privado: 2.000 min Linux/mês + 500 MB artefatos/cache. | Bloqueia jobs ao exceder cota. | **Zero** (sem método de pagamento). | **Alta.** Repositório público elimina gargalo de minutos. |
+| **Frontend estático (React + TS)** | **Cloudflare Pages (Free)** | [Pages Limits](https://developers.cloudflare.com/pages/platform/limits/) | 20.000 arquivos/deploy; 25 MiB/arquivo; 1 build simultâneo. | Requisições e banda estáticas ilimitadas; 500 builds/mês. | *Fail-closed* (retorna erro). **Zero** sem cartão; não usar Workers pagos. |
+| **Funções / API leve (alt. serverless)** | **Cloudflare Workers (Free)** | [Workers Limits](https://developers.cloudflare.com/workers/platform/limits/) | 100.000 req/dia (conta); 10 ms CPU/invocação; 128 MB RAM; 50 subreqs. | Incluído na franquia diária de reqs. | Erro/bloqueio ao exceder cota diária. **Zero** sem cartão; incompatível com Python/embeddings. |
+| **Study API / Knowledge API (HTTP)** | **Render Free Web Service** | [Render Free](https://render.com/docs/free) | **750 h/mês por workspace**; spin-down após 15 min inativo (cold start de segundos a 1 min); sem disco persistente. | Transferência (banda) e minutos de build distintos das horas de instância. | Sem meio de pagamento: esgotar banda suspende serviços e esgotar build impede novos deploys. **Com cartão na conta, excedentes podem gerar cobrança** — exige auditoria prévia da conta. |
+| **PostgreSQL + `pgvector`** | **Neon Free** | [Neon Pricing](https://neon.com/pricing) | Permanente, sem cartão; **1 GB DB/projeto** (até 100 projetos); **100 CU-h/mês** (até 2 CU / ~8 GB RAM ativo; scale-to-zero em 5 min); `pgvector` nativo. | **5 GB/mês de saída (egress)** por projeto (inclui downloads e backups). | Suspende compute ao atingir 100 CU-h ou 5 GB de egress. **Zero** sem cartão. |
+| **PostgreSQL (alt.)** | **Supabase Free** | [Supabase Pricing](https://supabase.com/pricing) / [Billing FAQ](https://supabase.com/docs/guides/platform/billing-faq) | Sem cartão; **500 MB DB**; **500 MB RAM** (Nano); máx. 2 projetos ativos; pausa após 7 dias sem atividade. | Egress limitado pela cota do plano. | Política prevê aviso e possíveis restrições, **sem garantir bloqueio imediato no primeiro excesso**. **Pendente** confirmar bloqueio rígido. |
+| **PostgreSQL (alt.)** | **Render Free PostgreSQL** | [Render Free](https://render.com/docs/free) | 1 GB; expira após **30 dias** (+ 14 dias de graça antes da exclusão permanente); sem backups automáticos. | Limitado pelo plano. | Exclusão permanente após expiração. **Inadequada** para piloto contínuo. |
+| **Armazenamento de objetos (PDFs)** | **Neon Free (candidato não homologado)** | [Neon Pricing](https://neon.com/pricing) | **5 GB** de object storage (distintos do 1 GB de DB), sem cartão. | Compartilha avaliação dos **5 GB/mês de egress** do projeto. | **Candidato não homologado.** Pendente validar limite por objeto, acesso privado, expiração/revogação e restauração. |
+| **Armazenamento de objetos (alt.)** | **Supabase Free (candidato não homologado)** | [Supabase Pricing](https://supabase.com/pricing) / [Storage](https://supabase.com/docs/guides/storage/buckets/fundamentals) | **1 GB** para arquivos (além dos 500 MB de DB), sem cartão. | Egress limitado pela cota do plano. | **Candidato não homologado.** Links assinados mantêm acesso até expirar (exige testar indisponibilidade imediata de `D-011`); sem garantia de bloqueio imediato no 1º excesso. |
+| **RabbitMQ (`D-005`)** | **CloudAMQP (Little Lemur)** | [CloudAMQP FAQ](https://www.cloudamqp.com/docs/faq.html) | **1.000.000 msgs/mês** (publicar e consumir contam separados = máx. **500 mil pares simples** antes de eventos/reentregas); 20 conexões; 100 filas; 10.000 msgs em fila; TTL 28 dias fila ociosa; purge após 2 meses sem tráfego. | Transferência e tratamento exato de excedentes específicos do Little Lemur: **pendente de confirmação**. | Bloqueia publicação ao atingir cota de msgs. Confirmar regra de transferência/excedente antes de afirmar risco zero absoluto. |
+| **CI** | **GitHub Actions (Free)** | [GitHub Billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions) | Repo público: runners padrão gratuitos (não inclui runners maiores). Repo privado: **US\$ 12/mês** (~2.000 min Linux padrão a US\$ 0,006/min). | Repo privado: **500 MB artefatos** e **10 GB cache** por repositório. | Sem método de pagamento, bloqueia jobs ao esgotar franquia. **Zero** sem cartão. |
 
-*(Nota sobre **GitHub Student Developer Pack**: em análise; conforme `D-008`, créditos temporários exigem plano de saída e bloqueio de excedente antes de qualquer uso).*
+*(Nota sobre **GitHub Student Developer Pack**: em análise; créditos temporários exigem plano de saída e bloqueio rígido de excedente antes de uso — `D-008`).*
 
----
-
-## 2. Diagnóstico de Viabilidade da Fase 5 (Piloto Público R$ 0)
-
-A arquitetura completa (`docs/ARCHITECTURE.md`) **não cabe integralmente em hospedagem 100% gratuita sem cartão** hoje por dois gargalos objetivos:
-1. **Sem disco persistente para PDFs privados (`D-007`, `D-011`):** sem Object Storage gratuito *fail-closed* e sem cartão, não há onde persistir uploads privados com segurança entre restarts.
-2. **RAM/CPU e ciclo de vida do Worker Python + embeddings locais (`D-006`):** spin-down de 15 min no Render Free derruba o consumidor RabbitMQ, serviços múltiplos competem pelas 750 h/mês do workspace e modelos locais de embeddings têm alto risco de OOM em tiers gratuitos.
-
-### Estratégia recomendada para cumprir o Gate de Hospedagem (`docs/ROADMAP.md`)
-1. **Fases 1 a 4 100% locais via Docker Compose (`D-005`):** construir e validar `Study`, `Knowledge`, worker, PostgreSQL/`pgvector`, RabbitMQ e benchmark de embeddings localmente.
-2. **Fase 5 em duas opções transparentes (decisão humana antes de `T-010`):**
-   - **Caminho A — Demo Pública R$ 0 com Núcleo Lexical:** Frontend no **Cloudflare Pages**, bancos no **Neon Free** e RabbitMQ no **CloudAMQP**, publicando apenas a **demo pública sem upload (`D-007`)** com coleções pré-carregadas e **busca lexical PostgreSQL (`D-006`)** (sem worker de embeddings em nuvem).
-   - **Caminho B — MVP Local Completo:** se não houver provedor R$ 0 *fail-closed* para Object Storage + worker Python até a Fase 5, manter a aplicação completa executável localmente e **não prometer upload privado nem busca vetorial na URL pública**.
+### Controle operacional de cotas (antes da Fase 5)
+- Para cada serviço acima, antes de publicar: registrar **consumo estimado**, **margem mínima (ex.: 30%)**, **alerta de uso** e **ação preventiva** (ex.: pausa de uploads ou modo somente leitura) ao atingir o limiar.
+- Testes de esgotamento (`CT-14`) devem ser simulados com **limites locais reduzidos**, nunca provocando excedentes reais em contas externas.
 
 ---
 
-## 3. Plano de Validação por Gates (`docs/TEST_PLAN.md`)
+## 3. Mapeamento da Demo Pública sem Upload (`Caminho A`) e Limitações
 
-### 3.1 Gate Fase 1 — Fundação local
-- Subida limpa do Docker Compose (`down -v` + `up -d --build`) com todos os serviços `healthy`.
-- Healthchecks reais de `Study API`, `Knowledge API` e `Knowledge worker` conectados aos seus bancos e ao RabbitMQ.
-- **Teste negativo de isolamento de bancos (`D-004`):** credencial de `Study` falha ao tentar acessar `Knowledge DB` e vice-versa.
-- Portas internas (PostgreSQL, RabbitMQ, storage) restritas à rede local; autenticação simples padrão (`D-010`) rejeitando requisições sem sessão (`401`/`403`).
-- CI no GitHub Actions (lint, tipos, testes unitários e validação de contratos) dentro da cota gratuita.
+Para a demo pública sem upload (`D-007`), mantendo `Study` e `Knowledge` separados (`D-004`):
 
-### 3.2 Gate Fases 2–4 — Núcleo + Busca Híbrida (`CT-01` a `CT-16`)
-- **Materiais (`CT-01`..`CT-05`, `CT-08`, `CT-09`):** Markdown válido sem paginação; PDF misto com aviso de cobertura parcial e rejeição sem nenhuma página textual (`D-013`); redelivery sem duplicação (`CT-04`); retry com backoff e DLQ (`CT-05`); autorização fechada inclusive com cache preenchido ou `Study` indisponível (`CT-08`); exclusão multiversão + reconciliação de arquivos originais, projeções, trechos, embeddings, índices e caches mesmo com mensagem atrasada (`CT-09`, `D-011`).
-- **Estudo (`CT-10`..`CT-13`, `CT-16`):** revisão `1, 3, 7, 14, 30` dias mantendo `30` e reiniciando no erro, com corte `America/Sao_Paulo` em UTC testado às `23h59` (`CT-10`, `D-012`); idempotência e conflito `409` (`CT-11`); preservação de versão na alteração e remoção manual via nova versão (`CT-12`, `D-011`); estado `"não avaliado"` sem tentativas (`CT-13`); fluxo E2E no navegador com teclado (`CT-16`).
-- **Busca e Cotas (`CT-06`, `CT-07`, `CT-14`):** continuidade lexical em falha vetorial (`CT-06`); benchmark lexical vs. híbrida em pt-BR/en com `Recall@5`, `MRR@10`, pico de RAM, CPU e latência `p50`/`p95` (`CT-07`, `RNF-08`); imposição no servidor dos limites (`5 MB`, `50` páginas, `10` materiais, `1` processamento simultâneo) e resposta segura em esgotamento de cota (`CT-14`).
+| Operação da Demo | Serviço / Processo | Onde roda (candidato) | Cota e restrição crítica |
+| --- | --- | --- | --- |
+| Interface web e coleção pública | React SPA | Cloudflare Pages (Free) | Estático; ilimitado dentro de 500 builds/mês. |
+| Carga inicial da coleção pública de exemplo | Script/job administrativo na implantação | Local → `Knowledge DB` (Neon) + objetos públicos | Sem upload de usuário; dimensionar apenas os poucos arquivos públicos de fonte. |
+| Busca lexical por trechos e abertura de fonte | `Knowledge API` (FastAPI) → `Knowledge DB` | Render Free + Neon Free | Sem embeddings locais na nuvem gratuita (`D-006`). |
+| Autorização, tentativas, caderno de erros e revisão | `Study API` (Node/TS) → `Study DB` | Render Free + Neon Free | Cold start de 15 min no Render Free; `Knowledge -> Study` precisa tratar timeout/indisponibilidade fechando acesso com erro recuperável. |
+| Expiração de sessões anônimas após 24h (`D-014`) | Limpeza periódica na `Study API` | Render Free (ou trigger agendado gratuito) | Como Render Free hiberna após 15 min, se não houver execução contínua garantida, registrar que a limpeza roda em janela ativa + rotina agendada antes do próximo acesso. |
+| Mensageria (`D-005`) | RabbitMQ (`CloudAMQP`) + Worker | CloudAMQP + Render Free | **Gargalo:** 2 APIs ligadas 24h × 30d = **1.440 h** (> 750 h do workspace Render Free); a 12h/dia cada = **720 h**. Um 3º processo (worker contínuo) inviabiliza as 750 h/mês. Como a demo **não tem upload (`D-007`)**, não há ingestão contínua; se a demo dispensar fila ativa em runtime, essa variação de implantação deverá ser **submetida à aprovação de Gustavo antes da Fase 5**, preservando `D-005` no ambiente local. |
 
-### 3.3 Gate Fase 5 — Piloto Público R$ 0 (bloqueante antes de abrir URL)
-- Smoke tests pós-deploy em HTTPS com portas internas fechadas.
-- Verificação de comportamento *fail-closed* ao atingir cotas gratuitas (sem cobrança automática).
-- **Teste real de backup e restauração** dos dois bancos lógicos (`Study DB` e `Knowledge DB`) em instância limpa.
-- Verificação de isolamento entre sessões anônimas A e B, bloqueio de upload anônimo na API, renovação de atividade e **expiração após 24h de inatividade** (`CT-15`, `D-014`).
+### Conclusão de viabilidade para a Fase 5
+- **Não há garantia atual de hospedagem gratuita 24/7 para a stack completa** (APIs + worker contínuo + PDFs privados + embeddings locais) sem cartão e sem risco de spin-down/excedente.
+- **Alternativas registradas para decisão humana antes da Fase 5 (`T-010`):**
+  1. **Caminho A (Demo Pública Lexical Restrita):** publicar apenas a demo sem upload e com busca lexical dentro das cotas validadas, aceitando cold start e sem prometer disponibilidade contínua, deixando upload privado e busca vetorial fora da URL pública.
+  2. **Caminho B (MVP Completo Local):** se a conta/provedores não comprovarem R$ 0 *fail-closed* para o conjunto na véspera da Fase 5, manter a aplicação completa executável localmente via Docker Compose (`D-005`).
 
 ---
 
-## 4. Riscos de Teste e Limitações Atuais (Fase 0)
+## 4. Plano de Testes Revisado por Gates (`docs/TEST_PLAN.md`)
 
-- **Riscos técnicos previstos:** *flakiness* temporal/concorrência (mitigar com abstração de relógio `Clock` e ganchos determinísticos); divergência de RAM/CPU entre Docker local e tiers gratuitos; vazamento por cache não invalidado após revogação/exclusão; viés em corpus pequeno no benchmark.
-- **O que permanece não validado na Fase 0:** execução real dos serviços, contratos JSON executáveis, medição real de RAM/CPU para embeddings e comportamento real de throttling dos provedores (dependentes da Fase 1+ e de teste prático antes da Fase 5).
+### 4.1 Gate Fase 1 — Fundação local
+- **Projeto Compose descartável para smoke tests:** executar `docker compose -p gaplab-smoke down -v` seguido de `up -d --build` em projeto/volumes isolados com dados fictícios (nunca apagar volumes do ambiente de estudo).
+- **Persistência em reinício normal:** testar `restart` / `down` + `up` **sem `-v`** e confirmar que dados de bancos e filas persistem.
+- **Healthchecks e isolamento de bancos (`D-004`):** `Study API`, `Knowledge API` e `Knowledge worker` saudáveis; teste negativo confirmando que credencial de `Study` não acessa `Knowledge DB` e vice-versa; portas de DB, RabbitMQ e storage fechadas fora da rede local.
+- **Autenticação simples (`D-010`) e CI:** rejeição `401`/`403` sem sessão; GitHub Actions rodando lint, tipos, testes unitários e validação de esquemas dentro da cota gratuita.
+
+### 4.2 Gate Fases 2–4 — Núcleo + Busca Híbrida (`CT-01` a `CT-16`)
+- **Materiais (`CT-01`..`CT-05`, `CT-08`, `CT-09`):**
+  - `CT-02` (`D-013`): Markdown válido sem paginação; rejeição de PDF sem nenhuma página textual; PDF misto com aviso explícito de cobertura parcial.
+  - `CT-03` (separado de `CT-04`): reenvio de importação idêntica pelo mesmo usuário no mesmo escopo não duplica material/versão e não revela se outro usuário possui o arquivo.
+  - `CT-04`, `CT-05`: redelivery no RabbitMQ antes do `ack` sem duplicidade; retry limitado com backoff e DLQ para falha permanente.
+  - `CT-08` (`D-010`): acesso cruzado, sessão demo e revogação/troca de coleção negados em endpoints, busca, storage, caches e metadados, inclusive com cache preenchido ou `Study` indisponível.
+  - `CT-09` (`D-011`): exclusão multiversão bloqueando imediatamente todas as versões e reconciliando arquivos originais, projeções, trechos, embeddings, índices e caches mesmo após falha/reenvio e mensagem atrasada.
+- **Estudo (`CT-10`..`CT-13`, `CT-16`):**
+  - `CT-10` (`D-012`): sequência `1, 3, 7, 14, 30` dias (mantendo `30`), erro reiniciando, corte diário em `America/Sao_Paulo` com UTC testado às `23h59`.
+  - `CT-11`: repetição da mesma tentativa gera **um único efeito no agendamento** e retorna o **resultado original**; payload divergente com mesma chave retorna conflito explícito (código HTTP exato a definir nos contratos da `T-005`).
+  - `CT-12` (`D-011`, `RF-05`): versão antiga congelada na tentativa; referência `"indisponível"` sem dados derivados após exclusão da fonte; remoção manual pelo estudante cria nova versão sem o texto mantendo a anterior congelada.
+  - `CT-13`, `CT-16`: estado `"não avaliado"` sem tentativas; fluxo E2E completo com navegação por teclado (`RNF-06`).
+- **Busca e Cotas (`CT-06`, `CT-07`, `CT-14`):**
+  - `CT-06`: busca lexical segue passando com modelo de embeddings indisponível.
+  - `CT-07` (`RNF-08`): fixar **antes da medição** corpus permitido, consultas com fontes relevantes em pt-BR/en, máquina, versão/licença do modelo, referência lexical e critérios de ganho (`Recall@5`/`MRR@10`) e latência (`p50`/`p95`, RAM, CPU). Sem limiares aprovados, relatar resultados sem declarar viabilidade pública.
+  - `CT-14`: limites de `REQUIREMENTS.md` (`5 MB`, `50` páginas, `10` materiais, `1` simultâneo) tratados como **candidatos** até benchmark/aprovação; simular concorrência pela última vaga e liberação da cota após falha.
+
+### 4.3 Gate Fase 5 — Piloto Público R$ 0 (antes de abrir URL)
+- Smoke tests em HTTPS com portas internas fechadas e verificação de conta sem cobrança automática.
+- **Backup e restauração em ambiente isolado autorizado:** restaurar bancos e objetos consistentes (quando aplicável); **reconciliar exclusões e sessões expiradas antes de liberar acesso**, garantindo que referências, índices e mensagens antigas não recuperem conteúdo removido; registrar RTO, RPO, destino e custo da cópia.
+- **`CT-15` (`D-007`, `D-014`):** duas sessões anônimas A e B isoladas (B não lê/altera A por ID), upload anônimo direto na API rejeitado, renovação do prazo por atividade antes de 24h e expiração de A após 24h sem afetar B.
+- **Se houver objetos privados com links assinados:** testar indisponibilidade imediata de `D-011` mesmo com link assinado já emitido anteriormente.
+
+---
+
+## 5. Riscos e Itens Pendentes
+
+- **Flakiness temporal/concorrência:** mitigar com abstração de relógio (`Clock`) e ganchos determinísticos em teste (`CT-04`, `CT-09`, `CT-10`, `CT-15`).
+- **Pendente apenas antes do piloto público (Fase 5):** confirmação em conta real das políticas de cobrança/excedente (Render, Neon, CloudAMQP), homologação de object storage (se houver uploads privados públicos) e eventual aprovação de variação de fila na demo sem upload.

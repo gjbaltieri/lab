@@ -268,3 +268,16 @@ A simulação aponta sobreposição neste handoff. Preservar os registros de amb
   - Atualizado `docs/TASKS.md` (`T-004` -> `IN_REVIEW`) e `docs/HANDOFF.md`.
 - Riscos, limitações e custo: orçamento R$ 0 e Fase 0 mantidos; nenhuma conta ou deploy criado. Identificados dois gargalos para a Fase 5 em nuvem gratuita (ausência de Object Storage persistente R$ 0 sem cartão e limites de spin-down/RAM para worker Python + embeddings locais), recomendando Fases 1–4 locais e demo pública lexical-first sem upload (`Caminho A`) ou MVP local completo (`Caminho B`).
 - Revisão necessária: revisão independente pelo OpenAI Codex e aprovação humana de Gustavo para encerrar a Fase 0 e autorizar a Fase 1 (`T-005`).
+
+
+## Resposta à revisão independente — 30/12/2026 — T-004 — Gemini
+
+- Data, tarefa e parecer revisado: 30/12/2026 — `T-004` — resposta ao parecer do Codex em `codex/t-004-independent-review` (`docs/reviews/T-004-independent-review.md`).
+- Ajustes aplicados em `docs/reviews/T-004-hosting-and-test-plan.md` e `docs/TASKS.md` (sem alterar a arquitetura aprovada `D-004`..`D-014` nem iniciar `T-005`):
+  - **Separação Local vs. Piloto Público:** explicitado que Fases 1–4 rodam 100% localmente via Docker Compose sem depender de nuvem, enquanto a hospedagem só bloqueia a Fase 5.
+  - **Bloqueante 1 (Execução das APIs no Caminho A):** mapeada cada operação da demo para serviço/plano/processo/cota; incluído dimensionamento no Render Free (2 serviços × 24h = 1.440h > 750h; 12h/dia = 720h), cold start duplo `Knowledge -> Study`, rotina de expiração de 24h e ressalva sobre worker/fila na demo sem upload.
+  - **Bloqueante 2 (Armazenamento de objetos):** Neon Free (5 GB objects) e Supabase Free (1 GB storage) reclassificados como **candidatos não homologados** com pendências explícitas (links assinados vs. `D-011`, egress, exclusão e restauração).
+  - **Bloqueante 3 (Matriz de cotas e cobrança):** adicionadas fontes oficiais, escopo de franquia, egress/builds, contagem separada publish/consume no CloudAMQP, franquia de US$ 12 no GitHub Actions privado e alerta sobre risco de cobrança se houver cartão cadastrado no Render.
+  - **Plano de testes (`CT-03`, `CT-11`, `CT-14`, `CT-15`, `RNF-08`):** isolado projeto Compose descartável + teste de reinício sem `-v`; separado `CT-03` de `CT-04`; HTTP `409` em `CT-11` tratado como candidato até `T-005`; limites de `CT-14` marcados como candidatos + teste de concorrência; critérios prévios do benchmark em `CT-07`; restauração com reconciliação de exclusões/sessões expiradas antes de liberar acesso.
+  - **Sugestão:** alinhado o preâmbulo de `docs/TASKS.md` com `T-004` em `IN_REVIEW`.
+- Estado: pronto para reconferência do Codex e decisão de Gustavo. Fase 0 e orçamento R$ 0 mantidos; sem merge e sem início da `T-005`.
