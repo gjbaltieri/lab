@@ -496,3 +496,18 @@ Correções em `codex/t-007-materials` sobre `2ca2937`, aguardando reconferênci
 Três subagentes atuaram em paralelo. `/root/fixworker` corrigiu publicação e extração, `/root/fixapi` tratou vínculo, cookie e multipart e `/root/fixweb` ampliou os testes do cliente e navegador. O Codex corrigiu a sonda do RabbitMQ, integrou os testes e validou a topologia antes de Study, autorização, exclusão e cotas com serviços reais.
 
 Passaram localmente 60 testes unitários, contratos, typechecks Web e Study, duas partidas com volumes novos, recuperação, materiais, cotas no PostgreSQL 16.16 e Chrome. O teste de cotas mediu um envio simultâneo aceito, dez materiais e cinquenta versões válidas, com HTTP 429 além de cada limite. Os novos cenários integram o job integration-compose. Sem alteração de volumes anteriores, merge ou início da T-008. Estado IN_REVIEW.
+
+## 31/12/2026 — T-007 — Gemini / Antigravity — reconferência final independente
+
+Reconferência final independente da `T-007` na branch `codex/t-007-materials` (commit `8edd3468d4bcd97e8c87587325ffabb9225edd98`, base `2ca2937`), comparada ao parecer anterior `61add4b`, executada em modo somente leitura no worktree `mentorestudos-t-007-final` (branch `gemini/t-007-final-review`) com subagentes reais:
+
+- **Tech Lead (`915933a8-517a-4618-b9db-e81c7e10eedd`):** **APROVADO** — consolidação final, aderência ao `WORKFLOW.md` e critérios de aceite.
+- **Software Architect (`ac33b289-ac2a-418d-b27c-1a563cf2fbae`):** **APROVADO** — confirmou `B1` (`assert_topology`, adiamento de `UnroutableError` por 5s e reparo de rota preservando `eventId`), `I1` (`DELETE` com `FOR UPDATE` antes de `confirm()`/`USER` retornando `404` sem cookie), `I2` (`Set-Cookie` em `upload` e `delete` via `user_response`) e `I4` (`isolated_extract` com allowlist estrita de `env` e `RLIMIT_CPU`/`RLIMIT_AS`).
+- **QA Engineer (`7dccd504-62c3-41dd-8aac-e54638c4e80e`):** **APROVADO** — confirmou `B2` (`tests/e2e/quotas.py` contra PostgreSQL real sem mocks cobrindo concorrência `202`/`429`, 10 materiais ativos, 50 versões e isenção de `FAILED`/`DELETED`), `I4 & I5` (unitários de `isolated_extract`, PDF criptografado, `3000` chunks, multipart real e `503` sanitizado), `I6` (`materials.py` e `quotas.py` com isolamento por dono/coleção, anônimo `401`, `PENDING` `409 NOT_READY`/`DELETE` idempotente, `name IS NULL` após `DELETED` e preservação de `v2`), e `I7 & I8` (`api.test.ts` com `16s` e `retryable=false`; `browser.mjs` com aviso de PDF misto, 2ª versão na UI e XSS inerte).
+- **DevOps Engineer (`a107db55-8f19-4cd0-a796-4e31b0c0a1ac`):** **APROVADO** — confirmou `I3` (healthcheck do RabbitMQ com `test -s /var/lib/rabbitmq/.erlang.cookie && exec su-exec rabbitmq rabbitmq-diagnostics -q check_running` e `start_period: 20s`), integração real de `broker_boot.py` e `quotas.py` no job `integration-compose` do `.github/workflows/ci.yml` e registro de `T007-S1` a `T007-S8` em [TASKS.md](TASKS.md) sem reserva antecipada.
+
+Evidências verificadas:
+- **GitHub Actions (run `52995920785`, commit `8edd346`):** `completed / success` nos 5 jobs (`contracts`, `study-api`, `knowledge-api`, `web` e `integration-compose`).
+- **Verificações locais no worktree `mentorestudos-t-007-final`:** `contracts/Test-Contracts.ps1` (exit `0`, 23 operações HTTP e 5 exemplos RabbitMQ, com aviso de validação parcial em PowerShell < 7.5), `node --test services/study/tests/study.test.ts` (`8/8`), `npm.cmd --prefix apps/web test` (`11/11`) e `git diff --check 2ca2937..8edd346` (exit `0`).
+
+**Parecer:** nenhum achado bloqueante remanescente nem regressão crítica identificada; **recomenda-se o aceite da `T-007` (`8edd3468d4bcd97e8c87587325ffabb9225edd98`) por Gustavo**. Sem merge em `main`, sem início da `T-008` e mantendo orçamento R$ 0.
