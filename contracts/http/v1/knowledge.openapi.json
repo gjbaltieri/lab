@@ -344,6 +344,13 @@
         }
       }
     },
+    "headers": {
+      "RetryAfter": {
+        "description": "Espera sugerida em segundos ou data HTTP. Na ausência, usar espera local limitada apenas para leituras idempotentes.",
+        "required": false,
+        "schema": {"type":"string"}
+      }
+    },
     "responses": {
       "Error400": {
         "description": "Entrada inválida",
@@ -363,6 +370,7 @@
       },
       "Error429": {
         "description": "Cota esgotada",
+        "headers": {"Retry-After": {"$ref":"#/components/headers/RetryAfter"}},
         "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
       },
       "Error500": {
@@ -371,6 +379,7 @@
       },
       "Error503": {
         "description": "Dependência indisponível",
+        "headers": {"Retry-After": {"$ref":"#/components/headers/RetryAfter"}},
         "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
       },
       "Error413": {

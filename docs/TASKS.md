@@ -1,6 +1,6 @@
 # Backlog e controle de trabalho
 
-Gustavo aceitou a T-006. As tarefas T-001 a T-006 estão em `DONE` na `main`. A T-007 e as seguintes permanecem em `TODO`, sem autorização de início.
+Gustavo aceitou e integrou a T-007 na `main`. As tarefas seguintes (`T-008` em diante) permanecem em `TODO` aguardando autorização humana.
 Estados: `TODO`, `IN_PROGRESS`, `IN_REVIEW`, `BLOCKED`, `DONE`. A reserva deve ser autorizada pelo usuário; atualizar uma tarefa antes de abrir outra que toque no mesmo escopo.
 
 | ID | Fase | Tarefa | Responsável sugerido | Depende de | Estado |
@@ -11,7 +11,7 @@ Estados: `TODO`, `IN_PROGRESS`, `IN_REVIEW`, `BLOCKED`, `DONE`. A reserva deve s
 | T-004 | 0 | Analisar opções de hospedagem, cotas e plano de teste | Gemini ou Codex | T-003 | DONE |
 | T-005 | 1 | [Propor estrutura de código e contratos versionados](../contracts/README.md) | Codex | Aprovação fase 1 | DONE |
 | T-006 | 1 | Ambiente local e CI; isolamento e autenticação | Gemini | T-005 aprovado | DONE |
-| T-007 | 2 | Upload, processamento e busca lexical | A definir | T-006 | TODO |
+| T-007 | 2 | [Upload, processamento e busca lexical](T-007.md) | Codex | T-006 | DONE |
 | T-008 | 3 | Exercícios, tentativas e revisão | A definir | T-006, T-007 | TODO |
 | T-009 | 4 | Busca híbrida, benchmark e resiliência | A definir | T-007, T-008 | TODO |
 | T-010 | 5 | Validar e publicar piloto gratuito | A definir | T-004, T-009 e aprovação | TODO |
@@ -26,7 +26,7 @@ Referência [55a06b4, seção 3](https://github.com/gjbaltieri/lab/blob/55a06b44
 | T005-S4 | Alto · sessão | 1 · T-006 | Declarar limpeza de Set-Cookie em endSession com mesmo nome e caminho, expiração imediata e invalidação no servidor. Rejeitar reutilização. |
 | T005-I6 | Alto · regressão | 1 · T-006 | Completar validação OpenAPI, resolver referências de schemas sem injeção manual e verificar topologia, roteamento e DLQs. Já cobertos na T-005 os estados NONE, respostas de erro e equivalência de Error. |
 | T005-I5 | Médio · evolução | 1 · T-006, antes da primeira extensão | Definir política de compatibilidade para objetos fechados e schemaVersion. Testar produtor novo com consumidor anterior e exigir versão paralela se incompatível, inclusive para metadados vetoriais da Fase 4. |
-| T005-S3 | Médio · recuperação | 2 · T-007 | Declarar Retry-After opcional em Error429 e Error503 de ambas as APIs e testar espera com e sem indicação do servidor. |
+| T005-S3 | Médio · recuperação | 2 · T-007 | Em revisão. Retry-After opcional em Error429 e Error503 de ambas as APIs. Testes com e sem indicação em apps/web/tests/api.test.ts. |
 | T005-S2 | Alto · privacidade | 3 · T-008 | Explicitar em getExerciseForEdit que source é omitido para material removido. Verificar edição sem reintroduzir referências excluídas. |
 | T005-S5 | Médio · consistência | 3 · T-008 | Definir 409 em createExercise para fonte em DELETING, sem expor recursos alheios. Testar a disputa entre autoria e exclusão. |
 
@@ -37,6 +37,21 @@ A [revisão independente](https://github.com/gjbaltieri/lab/blob/8cdbb85/docs/re
 - **R1 — Knowledge.** Demonstrar recuperação automática com banco atrasado e reinício com volume existente.
 - **R2 — Sessão DEMO.** Validar a renovação via Knowledge com cliente que respeite a expiração do cookie. Testar falha entre gravações e duplicatas simultâneas no PostgreSQL.
 - **R3 — CI e T005-I6.** A CI verifica duas DLQs e cinco ligações. Falta testar entrega e rejeição de mensagens, comparar respostas HTTP reais com OpenAPI e documentar cadastro e login. Ampliar o teste de atualização para executar o serviço com dados anteriores, incluindo coleção privada e sessão DEMO.
+
+## Sugestões não bloqueantes da revisão T-007
+
+Origem no [parecer de 61add4b](https://github.com/gjbaltieri/lab/blob/61add4b/docs/reviews/T-007-independent-review.md). Itens para planejamento, sem autorização de execução.
+
+| ID | Impacto e momento sugerido | Critério de verificação |
+| --- | --- | --- |
+| T007-S1 | Médio · sessão, antes do piloto | Diferenciar login em outra aba de expiração ao receber BroadcastChannel. Validar troca de usuário sem exibir dados anteriores. |
+| T007-S2 | Baixo · acessibilidade, refinamento da interface | Ordenar h1 e h2 na biblioteca e espaçar ações de confirmação e cancelamento da exclusão. |
+| T007-S3 | Baixo · validação de upload | Remover espaços do tipo de mídia antes dos parâmetros e testar a rejeição explícita dos nomes `.` e `..`. |
+| T007-S4 | Médio · autorização, próxima revisão de upload | Verificar cota antes de confirmar USER, preservando a atomicidade da reserva e o reenvio idempotente. |
+| T007-S5 | Baixo · operação local | Padronizar Retry-After no 503 de saúde de Knowledge e alinhar os comentários de test_knowledge.py às cinco tabelas. |
+| T007-S6 | Baixo · desempenho, antes de ampliar carga | Medir o plano de reconcile com índice parcial de status e lease_until para PROCESSING. |
+| T007-S7 | Médio · gateway, antes do piloto | Declarar application/json nos 403 e configurar e testar timeouts explícitos de proxy. |
+| T007-S8 | Médio · reprodutibilidade e custo da CI | Avaliar concurrency por branch no Actions e usar npm ci nos Dockerfiles de Study e Web com lockfiles. |
 
 ## Reserva de tarefa
 

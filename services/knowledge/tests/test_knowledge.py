@@ -113,11 +113,11 @@ class KnowledgeFoundationTests(unittest.TestCase):
             return conn_cm
 
         # Tudo presente: SELECT 1 -> (1,), vector -> (1,), 4 tabelas -> (4,)
-        with patch("src.db.psycopg.connect", return_value=mock_connect_with_results([(1,), (1,), (4,)])):
+        with patch("src.db.psycopg.connect", return_value=mock_connect_with_results([(1,), (1,), (5,)])):
             self.assertTrue(pg_store.check_health())
 
         # Faltando uma tabela: (3,)
-        with patch("src.db.psycopg.connect", return_value=mock_connect_with_results([(1,), (1,), (3,)])):
+        with patch("src.db.psycopg.connect", return_value=mock_connect_with_results([(1,), (1,), (4,)])):
             self.assertFalse(pg_store.check_health())
 
         # Extensão vector ausente: None

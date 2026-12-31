@@ -1,0 +1,163 @@
+// Teste local sem dependências. Perfil novo, conexão privada por pipe e apenas localhost.
+import { spawn } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { once } from 'node:events';
+import { setTimeout as wait } from 'node:timers/promises';
+
+const port = Number(process.env.GATEWAY_PORT || 8080);
+const profile = await mkdtemp(join(tmpdir(), 'gaplab-e2e-'));
+const chrome = spawn(process.env.CHROME || (process.platform === 'win32'
+  ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : 'google-chrome'), [
+  '--headless', '--remote-debugging-pipe', '--no-first-run', '--disable-background-networking',
+  '--user-data-dir=' + profile, 'about:blank',
+], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], windowsHide: true });
+
+let pending = '', id = 0, sessionId;
+const calls = new Map();
+chrome.stdio[4].setEncoding('utf8').on('data', part => {
+  const frames = (pending + part).split('\0');
+  pending = frames.pop();
+  for (const frame of frames) {
+    const message = JSON.parse(frame);
+    calls.get(message.id)?.(message);
+  }
+});
+function call(method, params = {}) {
+  return new Promise((resolve, reject) => {
+    const key = ++id;
+    const timer = setTimeout(() => reject(Error('Tempo excedido em ' + method)), 12000);
+    calls.set(key, message => {
+      clearTimeout(timer);
+      calls.delete(key);
+      if (message.error) reject(Error(message.error.message));
+      else resolve(message.result);
+    });
+    chrome.stdio[3].write(JSON.stringify({ id: key, sessionId, method, params }) + '\0');
+  });
+}
+
+async function check(expression, label) {
+  for (let i = 0; i < 120; ++i) {
+    const { result, exceptionDetails } = await call('Runtime.evaluate', { expression, returnByValue: true });
+    if (exceptionDetails) throw Error(label + ': ' + exceptionDetails.text);
+    if (result.value) return;
+    await wait(200);
+  }
+  throw Error('Condição não alcançada: ' + label);
+}
+const click = label => check(`(() => {
+  const b = [...document.querySelectorAll('button')].find(x => x.innerText.trim() === ${JSON.stringify(label)});
+  if (!b || b.disabled) return false;
+  b.click(); return true;
+})()`, label);
+const visible = text => check(`document.body?.innerText.includes(${JSON.stringify(text)})`, text);
+const fill = (name, value) => check(`(() => {
+  const input = document.querySelector('input[name="${name}"]');
+  if (!input || input.disabled) return false;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,${JSON.stringify(value)});
+  input.dispatchEvent(new Event('input', {bubbles:true})); return true;
+})()`, name);
+const selectFile = (name, content) => check(`(() => {
+  const input = document.querySelector('input[type=file]');
+  if (!input || input.disabled) return false;
+  const transfer = new DataTransfer();
+  transfer.items.add(new File([${JSON.stringify(content)}], ${JSON.stringify(name)}));
+  input.files = transfer.files;
+  input.dispatchEvent(new Event('change', {bubbles:true})); return true;
+})()`, name);
+
+// PDF ASCII com texto na primeira página e a segunda em branco.
+function mixedPdf() {
+  const content = 'BT /F1 16 Tf 20 100 Td (Clorofila vegetal) Tj ET\n';
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 320 240] >>',
+    '<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 5 0 R >> >> /Contents 6 0 R >>',
+    '<< /Type /Page /Parent 2 0 R /Resources << >> >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    `<< /Length ${content.length} >>\nstream\n${content}endstream`,
+  ];
+  let pdf = '%PDF-1.4\n';
+  const offsets = ['0000000000 65535 f '];
+  objects.forEach((object, i) => {
+    offsets.push(String(pdf.length).padStart(10, '0') + ' 00000 n ');
+    pdf += `${i + 1} 0 obj\n${object}\nendobj\n`;
+  });
+  return pdf + `xref\n0 ${offsets.length}\n${offsets.join('\n')}\n` +
+    `trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${pdf.length}\n%%EOF\n`;
+}
+
+try {
+  const { targetId } = await call('Target.createTarget', { url: 'about:blank' });
+  ({ sessionId } = await call('Target.attachToTarget', { targetId, flatten: true }));
+  await call('Page.navigate', { url: 'http://localhost:' + port });
+  await click('Criar conta');
+  await visible('Cadastrar');
+  await fill('email', crypto.randomUUID() + '@example.invalid');
+  await fill('password', crypto.randomUUID());
+  await click('Cadastrar');
+  await fill('name', 'Ecologia');
+  await click('Criar coleção');
+  const filename = 'flora<mark data-gaplab>.md';
+  const heading = '<em data-gaplab>Florestas</em>';
+  const excerpt = '<script type="text/plain" data-gaplab>inverno</script>';
+  await selectFile(filename, '# ' + heading + '\nO ipê floresce no ' + excerpt);
+  await click('Enviar material');
+  await visible(filename);
+  await visible('Pronto');
+  // O analisador lexical do PostgreSQL ignora o interior de script.
+  await fill('query', 'floresce');
+  await click('Pesquisar');
+  const plainText = () => check(`
+    document.querySelector('.result strong')?.textContent === ${JSON.stringify(filename)} &&
+    document.querySelector('.reference')?.textContent.includes(${JSON.stringify(heading)}) &&
+    document.querySelector('.excerpt')?.textContent.includes(${JSON.stringify(excerpt)}) &&
+    !document.querySelector('[data-gaplab]')`, 'nome, seção e trecho renderizados como texto');
+  await plainText();
+  await click('Abrir trecho');
+  await visible('Fechar trecho');
+  await plainText();
+  const identifiers = '[...document.querySelectorAll(".document details small")].map(n => n.textContent)';
+  const { result } = await call('Runtime.evaluate', { expression: identifiers, returnByValue: true });
+  const [material, version] = result.value;
+  if (!material || !version) throw Error('Identificadores ausentes na versão inicial');
+  await selectFile(filename, '# Cerrado\nVegetação adaptada à estiagem.');
+  await click('Enviar material');
+  await check(`(() => {
+    const ids = ${identifiers};
+    return ids.length === 2 && ids[0] === ${JSON.stringify(material)}
+      && ids[1] !== ${JSON.stringify(version)} && !!document.querySelector('.document .READY');
+  })()`, 'nova versão pronta no mesmo material');
+  await fill('query', 'estiagem');
+  await click('Pesquisar');
+  await visible('Seção · Cerrado');
+  await call('Emulation.setDeviceMetricsOverride', {width: 375, height: 812, deviceScaleFactor: 1, mobile:true});
+  await check('document.documentElement.scrollWidth <= innerWidth', 'largura móvel');
+  await click('Excluir');
+  await click('Confirmar exclusão');
+  await visible('Acesso bloqueado');
+  await selectFile('plantas.pdf', mixedPdf());
+  await click('Enviar material');
+  await visible('Cobertura parcial. Páginas sem texto extraível: 2.');
+  await fill('query', 'clorofila');
+  await click('Pesquisar');
+  await visible('Página 1');
+  await visible('Clorofila vegetal');
+  await selectFile('invalido.pdf', '%PDF-1.4 corrompido');
+  await click('Enviar material');
+  await visible('Arquivo inválido');
+  await click('Encerrar sessão');
+  await click('Iniciar demonstração');
+  await fill('query', 'revisão');
+  await click('Pesquisar');
+  await visible('Abrir trecho');
+  await check('!document.querySelector("input[type=file]")', 'demo sem upload');
+  console.log('CT-16 T-007 OK: conta, coleção, texto seguro, versões, busca, referência, móvel, exclusão, PDF misto e inválido, demo');
+} finally {
+  const stopped = chrome.exitCode === null ? once(chrome, 'exit') : Promise.resolve();
+  if (chrome.exitCode === null) await call('Browser.close').catch(() => chrome.kill());
+  await stopped;
+  await rm(profile, {recursive: true, force: true, maxRetries: 5});
+}

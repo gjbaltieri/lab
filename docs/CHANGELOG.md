@@ -47,6 +47,12 @@
 - A migração incremental converte sessões AUTH em PRIVATE e preserva sessões DEMO. A CI verifica a atualização, a prontidão do worker e a topologia do RabbitMQ.
 - Os cinco jobs passaram na branch de entrega. As pendências de cobertura permanecem em [TASKS.md](TASKS.md).
 
+## 0.6 — 2026-12-31 — conclusão da T-007
+
+- Gustavo aceitou a T-007 (`DONE`), integrando na `main` a entrega do Codex (`codex/t-007-materials`, commit `8edd346`) e a reconferência final do Antigravity (`gemini/t-007-final-review`, commit `8c36556`).
+- Adicionados upload, versionamento, extração isolada (PDF/Markdown), busca lexical com referências de origem, exclusão em cadeia e aplicação de cotas reais no PostgreSQL (`1` envio simultâneo, `10` materiais ativos e `50` versões por coleção), além de recuperação de rotas/topologia no RabbitMQ e interface web de biblioteca e busca.
+- Validados contratos, testes unitários/cliente, integração Compose com PostgreSQL/RabbitMQ/Chrome headless e os cinco jobs da CI; sugestões não bloqueantes permanecem registradas em `T007-S1` a `T007-S8` em [TASKS.md](TASKS.md).
+
 ## Próximas versões
 
 Registrar somente mudanças realmente realizadas, com data, tarefa e decisão associada quando pertinente.

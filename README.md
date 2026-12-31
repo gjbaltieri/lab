@@ -1,7 +1,6 @@
-# GapLab — planejamento inicial
+# GapLab
 
-> Nome provisório. Versão documental 0.1 (30/12/2026).
-> Projeto em descoberta: nenhuma implementação, integração ou hospedagem foi validada.
+> Fase 2 em revisão. Execução local com Docker Compose. Sem hospedagem pública.
 
 GapLab é uma aplicação de estudos que reúne materiais, ajuda a encontrar conceitos e transforma os erros em uma rotina de revisão. O objetivo é oferecer um produto real, utilizável por estudantes, com uma demonstração pública e orçamento de infraestrutura de R$ 0.
 
@@ -35,7 +34,15 @@ GapLab é uma aplicação de estudos que reúne materiais, ajuda a encontrar con
 
 ## Estado atual
 
-Somente documentos de planejamento. O primeiro passo é revisar a proposta; não iniciar código, criar contas, contratar serviços ou publicar a aplicação até aprovação humana. Não há comandos de execução ou teste do produto ainda.
+Para experimentar em um projeto local separado, execute na raiz com a porta 8080 livre.
+
+```sh
+docker compose -p gaplab-lab -f infra/local/docker-compose.yml up -d --build --wait
+```
+
+Abra [localhost:8080](http://localhost:8080). Em **Iniciar demonstração**, procure “revisão” e abra a fonte. Para enviar um arquivo de teste, crie uma conta local e uma coleção privada. Envie Markdown ou PDF textual e aguarde o estado **Pronto**. A pesquisa usa a versão atual. Excluir um material remove todas as versões.
+
+Para parar e preservar os volumes, use `docker compose -p gaplab-lab -f infra/local/docker-compose.yml down`. Credenciais padrão são exclusivas do ambiente local. Consulte [execução e evidências da T-007](docs/T-007.md) antes de rodar os testes de falha.
 
 ## Referências do fluxo de agentes
 

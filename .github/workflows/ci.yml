@@ -63,12 +63,17 @@ jobs:
         run: |
           npm ci
           npm run typecheck
+          npm test
           npm run build
 
   integration-compose:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Validar roteamento em broker vazio antes do Study
+        run: |
+          docker compose -p gaplab-ci -f infra/local/docker-compose.yml up -d --wait postgres rabbitmq
+          docker compose -p gaplab-ci -f infra/local/docker-compose.yml run --build --rm --no-deps -T knowledge-worker python - < tests/e2e/broker_boot.py
       - name: Subir stack Compose
         run: docker compose -p gaplab-ci -f infra/local/docker-compose.yml up -d --build
       - name: Aguardar healthchecks
@@ -103,7 +108,7 @@ jobs:
           done
       - name: Verificar tabelas e extensão vector em knowledge_db
         run: |
-          for tbl in materials material_versions chunks outbox_events; do
+          for tbl in materials material_versions chunks outbox_events consumed_events; do
             exists=$(docker compose -p gaplab-ci -f infra/local/docker-compose.yml exec -T postgres \
               psql -U gaplab_admin -d knowledge_db -Atc "SELECT to_regclass('public.${tbl}') IS NOT NULL;")
             if [ "$exists" != "t" ]; then
@@ -220,6 +225,22 @@ jobs:
             fi
           done
           echo "DLQs e bindings do RabbitMQ verificados com sucesso"
+      - name: Exercitar processamento, recuperação, autorização e expurgo
+        run: |
+          docker compose -p gaplab-ci -f infra/local/docker-compose.yml exec -T knowledge-worker python - < tests/e2e/recovery.py
+          docker compose -p gaplab-ci -f infra/local/docker-compose.yml exec -T knowledge-api python - < tests/e2e/materials.py
+      - name: Validar cotas concorrentes e exclusão pendente no PostgreSQL
+        run: |
+          compose() { docker compose -p gaplab-ci -f infra/local/docker-compose.yml "$@"; }
+          compose stop -t 2 knowledge-worker
+          compose exec -T -e WORKER_STOPPED=1 knowledge-api python - < tests/e2e/quotas.py
+          compose start knowledge-worker
+          compose exec -T knowledge-api python - < tests/e2e/quotas.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Exercitar a jornada de materiais no Chrome
+        run: node tests/e2e/browser.mjs
       - name: Derrubar stack Compose
         if: always()
         run: docker compose -p gaplab-ci -f infra/local/docker-compose.yml down -v
