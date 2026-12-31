@@ -543,3 +543,15 @@ Implementação da **T-007.1 — Experiência de leitura e exploração de mater
 - **Cards de resultado (`api.ts`, `Materials.tsx`):** adicionada `centerExcerpt()` para centralizar a prévia na ocorrência pesquisada com `<mark>` e exibir `{documento} · Versão N · {página/seção}` no cabeçalho (sem UUIDs), mantendo `Abrir trecho` para expandir contexto.
 - **Camada de texto no PDF (`PdfViewer.tsx`, `style.css`):** renderização da `TextLayer` do `pdfjs-dist` alinhada sobre cada `<canvas>`, destaque de termos com `<mark class="pdf-match">` e rolagem automática até a ocorrência ao abrir pela referência da busca.
 - **Verificações após a última edição:** `npm --prefix apps/web run typecheck` (exit `0`), `npm --prefix apps/web test` (**16/16**), `npm --prefix apps/web run build` (exit `0`), e validação real no navegador em `http://127.0.0.1:18150/` confirmando prévia centralizada (`…`) e `mark.pdf-match` visível na área útil da página 2 (`insideViewport: true`, `insidePagesContainer: true`).
+
+## 31/12/2026 — T-007.1 — Revisão independente do Codex
+
+**Pedir ajustes antes do aceite.** Revisei `gemini/t-007-1-reading-ux` em `b0a94c11d34b39cb3ca1e8155d68106a0976d2dd` contra `d51424a`. O [relatório independente](reviews/T-007.1-independent-review.md) detalha cinco bloqueantes reproduzidos e os critérios de reconferência.
+
+1. O leitor Markdown mantém o texto excluído mesmo após receber 404.
+2. Uma biblioteca desatualizada pode abrir outra versão no lugar da referência pesquisada.
+3. No PDF, o destaque não acompanha os glifos e o salto pode centralizar a primeira ocorrência em vez da selecionada.
+4. Cinco originais antigos ausentes impedem a reconstrução de versões íntegras posteriores.
+5. O E2E oficial do Chrome falhou localmente e na [CI da entrega](https://github.com/gjbaltieri/lab/actions/runs/53046962636/job/164259823930). Os seletores de card e versão estão desatualizados.
+
+Passaram 76 testes unitários, contratos, build, typechecks, broker, recuperação, materiais e cotas em PostgreSQL 16.16. Sondas adicionais em Chrome confirmaram navegação, tela cheia, downloads e texto paginado. Revisar também zoom, Unicode e integridade dos legados. T-007.1 continua IN_REVIEW. Implementação original preservada, sem merge ou início da T-008.
