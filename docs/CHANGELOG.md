@@ -53,6 +53,12 @@
 - Adicionados upload, versionamento, extração isolada (PDF/Markdown), busca lexical com referências de origem, exclusão em cadeia e aplicação de cotas reais no PostgreSQL (`1` envio simultâneo, `10` materiais ativos e `50` versões por coleção), além de recuperação de rotas/topologia no RabbitMQ e interface web de biblioteca e busca.
 - Validados contratos, testes unitários/cliente, integração Compose com PostgreSQL/RabbitMQ/Chrome headless e os cinco jobs da CI; sugestões não bloqueantes permanecem registradas em `T007-S1` a `T007-S8` em [TASKS.md](TASKS.md).
 
+## 0.7 — 2026-12-31 — conclusão da T-007.1
+
+- Gustavo aceitou a T-007.1 (`DONE`), integrando na `main` a entrega da branch `gemini/t-007-1-reading-ux` (`ebb4382`) e a aprovação independente do Codex (`c8210b3`).
+- Adicionados: leitor de PDF original completo via `pdfjs-dist` (rolagem contínua, navegação por página, zoom preservando âncora de leitura, tela cheia, camada de texto alinhada aos glifos com destaque e salto exato para a ocorrência buscada), visualizador de Markdown formatado (`react-markdown` sem HTML bruto e sem carregamento automático de recursos externos), download do arquivo original, leitor paginado de texto extraído, contexto de trechos (`before`/`target`/`after`), chips de termos frequentes, estatísticas, prévia centralizada na busca, versão amigável sem UUIDs na UI principal e reconstrução determinística de trechos legados preservando UUIDs e isolando falhas.
+- Preservada compatibilidade estrita da v1 (`GET .../library` sem N+1, `.../file`, `.../chunks`, `.../context`) e validados os cinco jobs da CI no GitHub Actions.
+
 ## Próximas versões
 
 Registrar somente mudanças realmente realizadas, com data, tarefa e decisão associada quando pertinente.

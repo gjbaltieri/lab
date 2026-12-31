@@ -570,6 +570,12 @@ Correções para todos os bloqueantes (`B1`–`B5`) e os três apontamentos impo
 - Suíte oficial Chrome (`tests/e2e/browser.mjs`): `CT-16 T-007 OK`.
 - Validação visual dedicada em Chrome (`http://localhost:18150/`, `clorofila_multi.pdf`): `mark.pdf-match` escalou proporcionalmente (`79.22 × 25 px` → `97.56 × 30 px`) acompanhando `<canvas>` (`661 × 855.41 px` → `813.95 × 1053.36 px`) e manteve página `2` ativa após zoom `+`.
 
+## 31/12/2026 — T-007.1 — Reconferência final do Codex
+
+**Pedir ajustes em `e40cdb8de39f8e24cca1bb2d423deaae65d649f7`.** A [reconferência](reviews/T-007.1-final-review.md) registra duas falhas ainda bloqueantes no Chrome. Em B1, após exclusão externa, o download pelo leitor Markdown recebeu 404 e o texto permaneceu visível. Em B3, a marcação passou a acompanhar os glifos, mas clicar no trecho final da página ainda centralizou o primeiro.
+
+B2 abriu a versão correta, com ressalva no rótulo. B4, B5, Unicode e integridade dos legados passaram. Zoom preservou a página no cenário original, mas ainda inverte o sentido em página estreita acima do limite manual. Passaram os 83 testes unitários locais e os [cinco jobs do commit revisado](https://github.com/gjbaltieri/lab/actions/runs/53051021572). Aguardar correções e reconferência. T-007.1 em IN_REVIEW, sem merge ou início da T-008.
+
 ## 31/12/2026 — T-007.1 — Gemini / Antigravity — resposta à reconferência final fc73f1f
 
 Correções pontuais dos dois bloqueantes restantes (`B1` e `B3`) e das duas ressalvas (zoom em páginas estreitas e rotulagem neutra) do [relatório final fc73f1f](https://github.com/gjbaltieri/lab/blob/fc73f1f/docs/reviews/T-007.1-final-review.md) na branch `gemini/t-007-1-reading-ux` (`T-007.1` permanece `IN_REVIEW`, sem merge em `main` e sem iniciar `T-007.2` ou `T-008`).
@@ -579,3 +585,13 @@ Correções pontuais dos dois bloqueantes restantes (`B1` e `B3`) e das duas res
 - **Zoom em páginas estreitas (`api.ts`, `api.test.ts`):** `computeNextZoomScale` ampliado para `max = 5` com guarda impedindo redução ao clicar `+` (`3.29` → `3.54`, `5.2` → `5.2`).
 - **Rotulagem neutra (`Materials.tsx`):** substituído `'Versão anterior'` por `'Versão referenciada'` quando a versão do resultado ainda não foi confirmada na biblioteca.
 - **Verificações após a última edição:** `contracts/Test-Contracts.ps1` (`27` operações), `node --test services/study/tests/study.test.ts` (**8/8**), `npm --prefix apps/web run typecheck`, `npm --prefix apps/web test` (**21/21**), `npm --prefix apps/web run build`, `python -m unittest discover -s tests -v` (**55/55**) e `node tests/e2e/browser.mjs` (`CT-16 T-007 OK`, incluindo `multi.pdf` com duas ocorrências na página 2).
+
+## 31/12/2026 — T-007.1 — Aprovação técnica do Codex
+
+**Aprovada em `ebb43821e855610a384e40700d104e1b3c13384f`**, branch `gemini/t-007-1-reading-ux`. A [reconferência pontual](reviews/T-007.1-final-review.md) encerra as quatro pendências de `fc73f1f`. No Chrome, PDF e Markdown foram invalidados após falhas de download (404 real após exclusão, 403 e 503 injetados). Os dois cards abriram a ocorrência correta na página 2. O zoom em página estreita passou de 658 a 708 e voltou a 658 px. O rótulo neutro passou a “Versão 2” após confirmar a referência. QA e frontend participaram da revisão. Os [cinco jobs da CI](https://github.com/gjbaltieri/lab/actions/runs/53053829075) passaram.
+
+## 31/12/2026 — T-007.1 — Integração e aceite na main (liberação da T-007.2)
+
+Gustavo aceitou a `T-007.1` e autorizou o merge de `gemini/t-007-1-reading-ux` (`ebb4382`) e da revisão independente do Codex (`c8210b3`) na `main`, liberando em seguida a **T-007.2 — Organização de materiais** (sem iniciar a `T-008`, orçamento R$ 0 e volumes locais preservados).
+
+- **Documentação atualizada:** [TASKS.md](TASKS.md) (`T-007.1` = `DONE`, `T-007.2` = `IN_PROGRESS`), [CHANGELOG.md](CHANGELOG.md) (seção `0.7`) e este [HANDOFF.md](HANDOFF.md).
