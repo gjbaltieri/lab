@@ -209,6 +209,50 @@ try {
   await click('Fechar leitor');
   await call('Emulation.setDeviceMetricsOverride', {width: 375, height: 812, deviceScaleFactor: 1, mobile:true});
   await check('document.documentElement.scrollWidth <= innerWidth', 'largura móvel');
+  await check('(() => { const b = document.querySelector("button[aria-haspopup=menu]"); if (!b) return false; b.click(); return true; })()', 'abrir menu de acoes');
+  await check(`(() => {
+    const m = document.querySelector('.menu-dropdown');
+    if (!m) return false;
+    const r = m.getBoundingClientRect();
+    return r.left >= 0 && r.right <= innerWidth;
+  })()`, 'menu dropdown visivel dentro da viewport mobile');
+  await click('Renomear');
+  await check(`(() => {
+    const input = document.querySelector('.modal-dialog input[type=text]');
+    if (!input || input.disabled) return false;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'Guia Organizado <img src=x onerror=alert(1)>');
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    return true;
+  })()`, 'preencher novo nome no modal');
+  await click('Salvar nome');
+  await visible('Material renomeado para "Guia Organizado <img src=x onerror=alert(1)>".');
+  await visible('Arquivo original:');
+  await check('!document.querySelector(".document img")', 'nome HTML inerte no card');
+  await check('(() => { const b = document.querySelector("button[aria-haspopup=menu]"); if (!b) return false; b.click(); return true; })()', 'abrir menu para duplicar');
+  await click('Duplicar');
+  await click('+ Criar nova coleção');
+  await check(`(() => {
+    const input = document.querySelector('.inline-create-box input[type=text]');
+    if (!input || input.disabled) return false;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'Coleção Duplicada');
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    return true;
+  })()`, 'preencher nome da nova colecao no modal');
+  await click('Criar e selecionar');
+  await click('Duplicar');
+  await visible('Material duplicado para "Coleção Duplicada".');
+  await check('(() => { const b = document.querySelector("button[aria-haspopup=menu]"); if (!b) return false; b.click(); return true; })()', 'abrir menu para mover');
+  await click('Mover');
+  await click('Mover');
+  await visible('Material movido para');
+  await check(`(() => {
+    const b = [...document.querySelectorAll('nav[aria-label="Coleções"] button')].find(x => x.textContent.includes('Coleção Duplicada'));
+    if (!b) return false;
+    b.click();
+    return true;
+  })()`, 'selecionar Coleção Duplicada');
+  await visible('Guia Organizado <img src=x onerror=alert(1)>');
+  await check('(() => { const b = document.querySelector("button[aria-haspopup=menu]"); if (!b) return false; b.click(); return true; })()', 'abrir menu para excluir');
   await click('Excluir');
   await click('Confirmar exclusão');
   await visible('Acesso bloqueado');

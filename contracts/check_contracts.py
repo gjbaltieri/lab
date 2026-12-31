@@ -83,7 +83,8 @@ def check_operation(path, method, op):
         if method not in ("get", "head", "options"):
             require({"$ref": "#/components/parameters/Origin"} in params, f"CSRF: {name}")
     errors = {"400", "401", "403", "404", "429", "500", "503"}
-    if name in ("createExerciseVersion", "getChunk", "submitAttempt", "validateSource"):
+    if name in ("createExerciseVersion", "getChunk", "submitAttempt", "validateSource",
+                "renameMaterial", "moveMaterial", "duplicateMaterial"):
         errors.add("409")
     if name == "uploadMaterial":
         errors.update(("413", "415", "422"))
@@ -110,7 +111,7 @@ def check_http():
                 check_operation(path, method, op)
     for name in ("Error", "Source"):
         require(schemas["study"][name] == schemas["knowledge"][name], f"Divergência: {name}")
-    require(len(operations) == 27, "Esperadas 27 operações")
+    require(len(operations) == 30, "Esperadas 30 operações")
     authorize = operations["authorizeCollection"]
     request = authorize["requestBody"]["content"]["application/json"]["schema"]
     require(authorize["requestBody"]["required"] is True

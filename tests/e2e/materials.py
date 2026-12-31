@@ -137,6 +137,67 @@ assert mixed["coverage"] == "PARTIAL" and mixed["pagesWithoutText"] == [2]
 assert search("vegetal")[0]["location"] == {"page": 1}
 for body, expected in [(pdf(False), "NO_EXTRACTABLE_TEXT"), (b"%PDF-1.4\ncorrompido", "INVALID_DOCUMENT")]:
     assert finish(upload(("erro.pdf", body, PDF)), "FAILED")["errorCode"] == expected
+
+# T-007.2: Renomear, duplicar (com isolamento pós-exclusão do original), mover e cotas reais
+col_a_res = user.post(STUDY + "/collections", json={"name": "Org A"})
+assert col_a_res.status_code == 201
+col_a_id = col_a_res.json().get("collectionId") or col_a_res.json()["id"]
+col_b_res = user.post(STUDY + "/collections", json={"name": "Org B"})
+assert col_b_res.status_code == 201
+col_b_id = col_b_res.json().get("collectionId") or col_b_res.json()["id"]
+org_base = f"{ROOT}{col_a_id}"
+org_b_base = f"{ROOT}{col_b_id}"
+
+def upload_to(base_url, name, content, ctype=MD):
+    r = user.post(base_url + "/materials", files={"file": (name, content, ctype)})
+    assert r.status_code == 202
+    data = r.json()
+    for _ in range(40):
+        st = user.get(f"{base_url}/materials/{data['materialId']}/versions/{data['versionId']}").json()
+        if st["status"] == "READY":
+            return st
+        time.sleep(.2)
+    raise AssertionError("Processamento T-007.2 não concluiu")
+
+m_v1 = upload_to(org_base, "guia-org.md", b"# Titulo\n\nTexto inicial sobre fotossintese.")
+m_v2 = upload_to(org_base, "guia-org.md", b"# Titulo v2\n\nTexto atualizado sobre fotossintese celular.")
+lib_before = user.get(f"{org_base}/library").json()["items"]
+assert any(x["materialId"] == m_v2["materialId"] and x["versionNumber"] == 2 for x in lib_before)
+
+ren = user.post(f"{org_base}/materials/{m_v2['materialId']}/rename", json={"name": "Guia Renomeado.md"})
+assert ren.status_code == 200
+assert ren.json()["name"] == "Guia Renomeado.md" and ren.json()["originalName"] == "guia-org.md"
+lib_a = user.get(f"{org_base}/library").json()["items"]
+assert any(x["materialId"] == m_v2["materialId"] and x["name"] == "Guia Renomeado.md" and x["originalName"] == "guia-org.md" for x in lib_a)
+
+# Duplicar para a mesma coleção (auto-desambiguação) e para col_b
+dup_same = user.post(f"{org_base}/materials/{m_v2['materialId']}/duplicate", json={"targetCollectionId": col_a_id})
+assert dup_same.status_code == 201 and dup_same.json()["name"].startswith("Cópia de ")
+assert dup_same.json()["originalName"] == "guia-org.md" and dup_same.json()["versionNumber"] == 2
+
+dup_b = user.post(f"{org_base}/materials/{m_v2['materialId']}/duplicate", json={"targetCollectionId": col_b_id, "name": "Copia B.md"})
+assert dup_b.status_code == 201 and dup_b.json()["name"] == "Copia B.md" and dup_b.json()["originalName"] == "guia-org.md"
+
+# Excluir o original após duplicar e confirmar que a cópia permanece íntegra e acessível
+assert user.delete(f"{org_base}/materials/{m_v2['materialId']}").status_code == 202
+with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as db:
+    for _ in range(40):
+        if db.execute("SELECT status FROM materials WHERE id=%s", (m_v2["materialId"],)).fetchone() == ("DELETED",):
+            break
+        time.sleep(.25)
+    else:
+        raise AssertionError("Exclusão do original após duplicar não reconciliada")
+assert user.get(f"{org_b_base}/materials/{dup_b.json()['materialId']}/versions/{dup_b.json()['versionId']}/file").status_code == 200
+dup_hits = user.post(f"{org_b_base}/search", json={"query": "fotossintese", "mode": "LEXICAL"}).json()["results"]
+assert any(h["source"]["materialId"] == dup_b.json()["materialId"] for h in dup_hits)
+
+# Mover dup_same de col_a para col_b
+mov = user.post(f"{org_base}/materials/{dup_same.json()['materialId']}/move", json={"targetCollectionId": col_b_id})
+assert mov.status_code == 200 and mov.json()["originalName"] == "guia-org.md"
+assert not any(x["materialId"] == dup_same.json()["materialId"] for x in user.get(f"{org_base}/library").json()["items"])
+assert any(x["materialId"] == dup_same.json()["materialId"] for x in user.get(f"{org_b_base}/library").json()["items"])
+print("T-007.2 OK: rename, duplicate com isolamento pós-exclusão, move e originalName")
+
 assert user.delete(STUDY + "/session").status_code == 204
 assert user.get(materials).status_code == 401
 print("CT-02/06 OK: PDF misto, vazio, corrompido, referência por página e fallback lexical")

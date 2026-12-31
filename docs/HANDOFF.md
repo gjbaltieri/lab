@@ -595,3 +595,32 @@ Correções pontuais dos dois bloqueantes restantes (`B1` e `B3`) e das duas res
 Gustavo aceitou a `T-007.1` e autorizou o merge de `gemini/t-007-1-reading-ux` (`ebb4382`) e da revisão independente do Codex (`c8210b3`) na `main`, liberando em seguida a **T-007.2 — Organização de materiais** (sem iniciar a `T-008`, orçamento R$ 0 e volumes locais preservados).
 
 - **Documentação atualizada:** [TASKS.md](TASKS.md) (`T-007.1` = `DONE`, `T-007.2` = `IN_PROGRESS`), [CHANGELOG.md](CHANGELOG.md) (seção `0.7`) e este [HANDOFF.md](HANDOFF.md).
+
+## 31/12/2026 — T-007.2 — Gemini / Antigravity — entrega para revisão independente
+
+Implementação da **T-007.2 — Organização de materiais (menu `⋮`, renomear, mover, duplicar)** na branch `gemini/t-007-2-organization` (worktree `mentorestudos-t-007-2`, base `e42c927`), aguardando revisão independente do OpenAI Codex antes de qualquer merge em `main` (sem iniciar `T-008`, orçamento R$ 0 preservado).
+
+### Subagentes acionados
+- **Software Architect (`gaplab-t0072-architect` · `c4570961-6937-47f4-b44a-0d523d899890`):** auditoria de contratos OpenAPI, serialização de locks (`pg_advisory_xact_lock` por `owner_id`), cotas e autorização delegada (`BACKGROUND` -> `USER` em `targetCollectionId`).
+- **QA Engineer (`gaplab-t0072-qa` · `c27644aa-3802-482f-a07c-304d47da8dc7`):** auditoria de acessibilidade, responsividade do menu `⋮`, segurança XSS e cobertura de testes unitários/E2E.
+
+### Mudanças realizadas
+- **Contratos (`contracts/http/v1/knowledge.openapi.json`, `study.openapi.json`, `contracts/check_contracts.py`):** operações `renameMaterial`, `moveMaterial` e `duplicateMaterial`, campo `originalName` em `Material`, código `CONFLICT` no enum `Error.code` e exigência de `409` no verificador estático (`30` operações).
+- **Backend (`services/knowledge/migrations/005_material_organization.sql`, `src/api/materials.py`, `src/api/routes.py`, `src/worker/jobs.py`):**
+  - Coluna `original_name` com backfill preservada em renomeações, movimentações, duplicações e novas versões; limpeza `original_name=NULL` na exclusão (`reconcile`).
+  - `rename`, `move` e `duplicate` serializados com `pg_advisory_xact_lock` por `owner_id`, verificação prévia `BACKGROUND` na origem e no destino (`targetCollectionId`) antes de confirmar `USER`, cotas (`10` materiais ativos e `50` versões em `duplicate`), e cópia isolada de `material_versions`, `chunks` e arquivos em disco (sem compartilhamento destrutivo ao excluir o original).
+- **Frontend (`apps/web/src/App.tsx`, `Materials.tsx`, `api.ts`, `style.css`):**
+  - Menu de ações `⋮` (`Abrir`, `Baixar`, `Renomear`, `Mover`, `Duplicar`, `Excluir`, restrito a `Abrir`/`Baixar` no modo demo), modais com focus trap/restauração de foco, criação inline de coleção nos modais de mover/duplicar e ajuste mobile (`left: 0`) em `@media (max-width: 760px)`.
+- **Documentação (`docs/RESUMO.md`, `docs/TASKS.md`, `docs/HANDOFF.md`):** `RESUMO.md` atualizado com as funcionalidades e etapas atuais; `T-007.2` marcada como `IN_REVIEW`.
+
+### Verificações executadas após as edições
+- `contracts/Test-Contracts.ps1`: exit `0` (**30** operações HTTP, **5** exemplos RabbitMQ; aviso parcial para `Test-Json` no PowerShell 5.1).
+- `node --test services/study/tests/study.test.ts`: exit `0` (**8/8** passaram).
+- `npm --prefix apps/web test`: exit `0` (**26/26** passaram).
+- `npm --prefix apps/web run typecheck` e `npm --prefix apps/web run build`: exit `0`.
+- `python -B -m unittest discover -s tests -p "test_*.py" -v` (em `services/knowledge` via imagem Docker `gaplab-t007-2-e2e-knowledge-api`): exit `0` (**60/60** passaram).
+- **Integração real em PostgreSQL 16 + RabbitMQ + Chrome (`gaplab-t007-2-e2e`, porta `18157`, limpo com `down -v`):**
+  - `tests/e2e/recovery.py`: **passou** (`CT-05`, `CT-04`, `T005-I6`, `CT-09`).
+  - `tests/e2e/materials.py`: **passou** (incluindo `T-007.2 OK: rename, duplicate com isolamento pós-exclusão, move e originalName`).
+  - `node tests/e2e/browser.mjs`: **passou** (`CT-16 T-007 OK`, incluindo menu `⋮` em largura `375px`, `Renomear` com payload HTML inerte, `Duplicar` com criação inline de coleção, `Mover` e `Excluir`).
+

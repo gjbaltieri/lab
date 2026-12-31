@@ -110,6 +110,14 @@ function Library({ demo, expire }: { demo: boolean; expire: () => void }) {
     return () => controller.abort();
   }, [change]);
 
+  const createCollection = useCallback(async (name: string): Promise<Collection> => {
+    const trimmed = name.trim();
+    if (!trimmed) throw new ApiError(400, 'Informe o nome da coleção.');
+    const item = await request<Collection>(collectionsUrl, post({ name: trimmed }));
+    setCollections(previous => [item, ...previous]);
+    return item;
+  }, []);
+
   return <main className="library">
     <aside>
       <p className="eyebrow">Biblioteca</p>
@@ -129,8 +137,17 @@ function Library({ demo, expire }: { demo: boolean; expire: () => void }) {
           <button disabled={loading}>Criar coleção</button>
         </form>}
     </aside>
-    {active ? <Materials key={active.collectionId} collection={active} expire={expire} /> :
-      <p>{!loading && 'Nenhuma coleção disponível.'}</p>}
+    {active ? (
+      <Materials
+        key={active.collectionId}
+        collection={active}
+        collections={collections}
+        onCreateCollection={createCollection}
+        expire={expire}
+      />
+    ) : (
+      <p>{!loading && 'Nenhuma coleção disponível.'}</p>
+    )}
   </main>;
 }
 

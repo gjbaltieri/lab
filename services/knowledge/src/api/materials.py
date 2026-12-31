@@ -25,6 +25,10 @@ class NotReady(Exception):
     pass
 
 
+class Conflict(Exception):
+    pass
+
+
 def store_file(directory: Path, version_id: uuid.UUID, data: bytes) -> None:
     """O worker reconcilia arquivos órfãos se o COMMIT falhar depois do rename."""
     directory.mkdir(mode=0o700, exist_ok=True, parents=True)
@@ -85,6 +89,7 @@ def library_item(row: dict) -> dict:
         stats["pageCount"] = row["page_count"]
     return {
         **base,
+        "originalName": row.get("original_name") or row["name"],
         "versionNumber": row["version_number"] if row.get("version_number") is not None else 1,
         "createdAt": _utc_iso(row["created_at"]),
         "mediaType": row["media_type"],
@@ -99,7 +104,7 @@ _VISIBLE = """
       AND m.status NOT IN ('DELETING','DELETED')
       AND v.status NOT IN ('DELETING','DELETED')
 """
-_VERSIONS = "SELECT m.name, v.* " + _VISIBLE
+_VERSIONS = "SELECT m.name, m.original_name, v.* " + _VISIBLE
 
 
 @dataclass(frozen=True)
@@ -169,8 +174,8 @@ class Materials:
             else:
                 material_id = uuid.uuid4()
                 conn.execute("""
-                    INSERT INTO materials(id,collection_id,owner_id,name) VALUES(%s,%s,%s,%s)
-                """, (material_id, *self.scope, name))
+                    INSERT INTO materials(id,collection_id,owner_id,name,original_name) VALUES(%s,%s,%s,%s,%s)
+                """, (material_id, *self.scope, name, name))
             store_file(self.storage, version_id, data)
             next_ver = conn.execute(
                 "SELECT COALESCE(MAX(version_number), 0) + 1 AS next_ver FROM material_versions WHERE material_id=%s",
@@ -338,3 +343,242 @@ class Materials:
             before_hits = [hit(n) for n in neighbors if n["chunk_index"] < target_idx]
             after_hits = [hit(n) for n in neighbors if n["chunk_index"] > target_idx]
             return {"target": target_hit, "before": before_hits, "after": after_hits}
+
+    def rename(
+        self, material_id: uuid.UUID, new_name: str, confirm: Callable[[], datetime]
+    ) -> tuple[dict, datetime]:
+        with self.connect() as conn:
+            found = conn.execute("""
+                SELECT 1 FROM materials
+                WHERE collection_id=%s AND owner_id=%s AND id=%s
+                  AND status NOT IN ('DELETING','DELETED')
+            """, (*self.scope, material_id)).fetchone()
+            if not found:
+                raise Missing
+        expires = confirm()
+        with self.connect() as conn:
+            conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (str(self.owner_id),))
+            mat = conn.execute("""
+                SELECT id FROM materials
+                WHERE collection_id=%s AND owner_id=%s AND id=%s
+                  AND status NOT IN ('DELETING','DELETED')
+                FOR UPDATE
+            """, (*self.scope, material_id)).fetchone()
+            if not mat:
+                raise Missing
+            dup = conn.execute("""
+                SELECT 1 FROM materials
+                WHERE collection_id=%s AND id<>%s AND name=%s
+                  AND status NOT IN ('DELETING','DELETED')
+                LIMIT 1
+            """, (self.collection_id, material_id, new_name)).fetchone()
+            if dup:
+                raise Conflict("Já existe um material com esse nome na coleção.")
+            conn.execute("UPDATE materials SET name=%s WHERE id=%s", (new_name, material_id))
+            row = conn.execute(_VERSIONS + " AND m.id=%s AND v.id=m.current_version_id",
+                               (*self.scope, material_id)).fetchone()
+            return library_item(row), expires
+
+    def move(
+        self, material_id: uuid.UUID, target_collection_id: uuid.UUID, confirm: Callable[[], datetime]
+    ) -> tuple[dict, datetime]:
+        with self.connect() as conn:
+            mat = conn.execute("""
+                SELECT status FROM materials
+                WHERE collection_id=%s AND owner_id=%s AND id=%s
+                  AND status NOT IN ('DELETING','DELETED')
+            """, (*self.scope, material_id)).fetchone()
+            if not mat:
+                raise Missing
+            in_flight = conn.execute("""
+                SELECT 1 FROM material_versions
+                WHERE material_id=%s AND status IN ('PENDING','PROCESSING')
+                LIMIT 1
+            """, (material_id,)).fetchone()
+            if mat["status"] in ("PENDING", "PROCESSING") or in_flight:
+                raise NotReady
+        expires = confirm()
+        with self.connect() as conn:
+            conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (str(self.owner_id),))
+            mat = conn.execute("""
+                SELECT id, name, status FROM materials
+                WHERE collection_id=%s AND owner_id=%s AND id=%s
+                  AND status NOT IN ('DELETING','DELETED')
+                FOR UPDATE
+            """, (*self.scope, material_id)).fetchone()
+            if not mat:
+                raise Missing
+            in_flight = conn.execute("""
+                SELECT 1 FROM material_versions
+                WHERE material_id=%s AND status IN ('PENDING','PROCESSING')
+                LIMIT 1
+            """, (material_id,)).fetchone()
+            if mat["status"] in ("PENDING", "PROCESSING") or in_flight:
+                raise NotReady
+            target_active = conn.execute("""
+                SELECT count(*) AS active FROM materials
+                WHERE collection_id=%s AND owner_id=%s
+                  AND status NOT IN ('DELETING','DELETED','FAILED')
+            """, (target_collection_id, self.owner_id)).fetchone()["active"]
+            if target_active >= 10:
+                raise Quota("Limite de dez materiais ativos na coleção de destino.")
+            dup = conn.execute("""
+                SELECT 1 FROM materials
+                WHERE collection_id=%s AND name=%s
+                  AND status NOT IN ('DELETING','DELETED')
+                LIMIT 1
+            """, (target_collection_id, mat["name"])).fetchone()
+            if dup:
+                raise Conflict("Já existe um material com esse nome na coleção de destino.")
+            conn.execute("UPDATE materials SET collection_id=%s WHERE id=%s",
+                         (target_collection_id, material_id))
+            row = conn.execute(_VERSIONS + " AND m.id=%s AND v.id=m.current_version_id",
+                               (target_collection_id, self.owner_id, material_id)).fetchone()
+            return library_item(row), expires
+
+    def duplicate(
+        self,
+        material_id: uuid.UUID,
+        target_collection_id: uuid.UUID,
+        custom_name: str | None,
+        confirm: Callable[[], datetime],
+    ) -> tuple[dict, datetime]:
+        with self.connect() as conn:
+            mat = conn.execute("""
+                SELECT id FROM materials
+                WHERE collection_id=%s AND owner_id=%s AND id=%s
+                  AND status NOT IN ('DELETING','DELETED')
+            """, (*self.scope, material_id)).fetchone()
+            if not mat:
+                raise Missing
+            has_ready = conn.execute("""
+                SELECT 1 FROM material_versions
+                WHERE material_id=%s AND status='READY'
+                LIMIT 1
+            """, (material_id,)).fetchone()
+            if not has_ready:
+                raise NotReady
+        expires = confirm()
+        copied_files: list[Path] = []
+        with self.connect() as conn:
+            conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (str(self.owner_id),))
+            source = conn.execute("""
+                SELECT id, name, original_name, current_version_id FROM materials
+                WHERE collection_id=%s AND owner_id=%s AND id=%s
+                  AND status NOT IN ('DELETING','DELETED')
+                FOR SHARE
+            """, (*self.scope, material_id)).fetchone()
+            if not source:
+                raise Missing
+            ready_versions = conn.execute("""
+                SELECT id, content_hash, media_type, embedding_status, pages_without_text,
+                       version_number, page_count, word_count, chunk_count, top_terms
+                FROM material_versions
+                WHERE material_id=%s AND status='READY'
+                ORDER BY version_number ASC NULLS LAST, created_at ASC, id ASC
+                LIMIT 50
+            """, (material_id,)).fetchall()
+            if not ready_versions:
+                raise NotReady
+            counts = conn.execute("""
+                SELECT count(*) FILTER (WHERE status<>'FAILED') AS active,
+                       (SELECT count(*) FROM material_versions v JOIN materials m ON m.id=v.material_id
+                        WHERE m.owner_id=%s AND m.status<>'DELETED' AND v.status<>'FAILED') AS versions
+                FROM materials WHERE owner_id=%s AND status<>'DELETED'
+            """, (self.owner_id, self.owner_id)).fetchone()
+            if counts["active"] >= 10:
+                raise Quota("Limite de dez materiais ativos. Exclua um material antes de continuar.")
+            if counts["versions"] + len(ready_versions) > 50:
+                raise Quota("Limite de cinquenta versões armazenadas. Exclua um material para continuar.")
+            existing_rows = conn.execute("""
+                SELECT name FROM materials
+                WHERE collection_id=%s AND status NOT IN ('DELETING','DELETED')
+            """, (target_collection_id,)).fetchall()
+            existing_names = {r["name"] for r in existing_rows if r.get("name")}
+            if custom_name is not None:
+                if custom_name in existing_names:
+                    raise Conflict("Já existe um material com esse nome na coleção de destino.")
+                target_name = custom_name
+            else:
+                target_name = _resolve_copy_name(source["name"], existing_names)
+
+            new_material_id = uuid.uuid4()
+            original_name = source.get("original_name") or source["name"]
+            try:
+                conn.execute("""
+                    INSERT INTO materials(id, collection_id, owner_id, status, name, original_name)
+                    VALUES(%s, %s, %s, 'READY', %s, %s)
+                """, (new_material_id, target_collection_id, self.owner_id, target_name, original_name))
+                version_map: dict[uuid.UUID, uuid.UUID] = {}
+                for ver in ready_versions:
+                    src_ver_id = ver["id"]
+                    new_ver_id = uuid.uuid4()
+                    version_map[src_ver_id] = new_ver_id
+                    src_file = self.storage / str(src_ver_id)
+                    if src_file.is_file():
+                        data = src_file.read_bytes()
+                        if ver["content_hash"] != "demo-v1" and hashlib.sha256(data).hexdigest() != ver["content_hash"]:
+                            raise OSError("Integridade do arquivo comprometida ao duplicar.")
+                        store_file(self.storage, new_ver_id, data)
+                        copied_files.append(self.storage / str(new_ver_id))
+                    elif ver["content_hash"] != "demo-v1":
+                        raise OSError("Arquivo original ausente no armazenamento.")
+                    conn.execute("""
+                        INSERT INTO material_versions(
+                            id, material_id, content_hash, status, media_type, embedding_status,
+                            pages_without_text, version_number, page_count, word_count, chunk_count, top_terms
+                        )
+                        VALUES(%s, %s, %s, 'READY', %s, %s, %s, %s, %s, %s, %s, %s)
+                    """, (
+                        new_ver_id,
+                        new_material_id,
+                        ver["content_hash"],
+                        ver["media_type"],
+                        ver["embedding_status"],
+                        ver["pages_without_text"],
+                        ver["version_number"],
+                        ver.get("page_count"),
+                        ver.get("word_count") or 0,
+                        ver.get("chunk_count") or 0,
+                        list(ver.get("top_terms") or []),
+                    ))
+                    src_chunks = conn.execute("""
+                        SELECT page_or_section, content, chunk_index
+                        FROM chunks
+                        WHERE version_id=%s
+                        ORDER BY chunk_index ASC NULLS LAST, id ASC
+                    """, (src_ver_id,)).fetchall()
+                    if src_chunks:
+                        chunk_rows = [
+                            (uuid.uuid4(), new_ver_id, c["page_or_section"], c["content"], c.get("chunk_index"))
+                            for c in src_chunks
+                        ]
+                        with conn.cursor() as cur:
+                            cur.executemany(
+                                "INSERT INTO chunks(id, version_id, page_or_section, content, chunk_index) VALUES(%s, %s, %s, %s, %s)",
+                                chunk_rows,
+                            )
+                new_current_ver = version_map.get(source["current_version_id"]) or version_map[ready_versions[-1]["id"]]
+                conn.execute("UPDATE materials SET current_version_id=%s WHERE id=%s",
+                             (new_current_ver, new_material_id))
+                row = conn.execute(_VERSIONS + " AND m.id=%s AND v.id=m.current_version_id",
+                                   (target_collection_id, self.owner_id, new_material_id)).fetchone()
+                return library_item(row), expires
+            except Exception:
+                for path in copied_files:
+                    path.unlink(missing_ok=True)
+                raise
+
+
+def _resolve_copy_name(source_name: str, existing_names: set[str]) -> str:
+    prefix = "Cópia de "
+    candidate = prefix + source_name[: 255 - len(prefix)]
+    if candidate not in existing_names:
+        return candidate
+    idx = 2
+    while True:
+        prefix = f"Cópia {idx} de "
+        candidate = prefix + source_name[: 255 - len(prefix)]
+        if candidate not in existing_names:
+            return candidate
+        idx += 1

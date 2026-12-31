@@ -11,6 +11,7 @@ export interface Material {
   materialId: string;
   versionId: string;
   name: string;
+  originalName?: string;
   status: 'PENDING' | 'PROCESSING' | 'READY' | 'FAILED';
   embeddingStatus?: 'NOT_REQUESTED' | 'PENDING' | 'READY' | 'FAILED';
   errorCode?: 'INVALID_DOCUMENT' | 'NO_EXTRACTABLE_TEXT' | 'PAGE_LIMIT_EXCEEDED' | 'PROCESSING_FAILED';
@@ -143,6 +144,51 @@ export async function followVersion(base: string, initial: Material, signal: Abo
 
 export function getCollectionLibrary(base: string, signal?: AbortSignal) {
   return request<{ items: LibraryItem[] }>(`${base}/library`, { signal });
+}
+
+export function renameMaterial(
+  base: string,
+  materialId: string,
+  name: string,
+  signal?: AbortSignal,
+) {
+  return request<LibraryItem>(`${base}/materials/${materialId}/rename`, {
+    ...post({ name }),
+    signal,
+  });
+}
+
+export function moveMaterial(
+  base: string,
+  materialId: string,
+  targetCollectionId: string,
+  signal?: AbortSignal,
+) {
+  return request<LibraryItem>(`${base}/materials/${materialId}/move`, {
+    ...post({ targetCollectionId }),
+    signal,
+  });
+}
+
+export function duplicateMaterial(
+  base: string,
+  materialId: string,
+  targetCollectionId: string,
+  name?: string,
+  signal?: AbortSignal,
+) {
+  const body: { targetCollectionId: string; name?: string } = { targetCollectionId };
+  const trimmed = name?.trim();
+  if (trimmed) body.name = trimmed;
+  return request<LibraryItem>(`${base}/materials/${materialId}/duplicate`, {
+    ...post(body),
+    signal,
+  });
+}
+
+export function defaultDuplicateName(name: string): string {
+  const base = name.trim() || 'material';
+  return `Cópia de ${base}`.slice(0, 255);
 }
 
 export function listVersionChunks(

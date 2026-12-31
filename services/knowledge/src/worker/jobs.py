@@ -236,7 +236,7 @@ def reconcile(conn, storage: Path):
                 (storage / str(version)).unlink(missing_ok=True)
             # O cascade apaga todos os trechos e seus índices na mesma transação.
             conn.execute("DELETE FROM material_versions WHERE material_id=%s", (mid,))
-            conn.execute("UPDATE materials SET status='DELETED', name=NULL WHERE id=%s", (mid,))
+            conn.execute("UPDATE materials SET status='DELETED', name=NULL, original_name=NULL WHERE id=%s", (mid,))
             enqueue(conn, "DocumentDeleted.v1", str(mid), str(vid), str(uuid4()))
 
     legacy_rows = conn.execute("""

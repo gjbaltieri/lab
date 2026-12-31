@@ -5,7 +5,8 @@ import {
   ApiError, request, followVersion, upload, locationLabel, retryDelay,
   highlightParts, centerExcerpt, formatStats, versionLabel, safeMarkdownUrl,
   computeNextZoomScale, computeSpanHighlightSegments, findExactReadyVersion,
-  handleViewerDownloadError, isVersionReadyInLibrary, type LibraryItem,
+  handleViewerDownloadError, isVersionReadyInLibrary, renameMaterial,
+  moveMaterial, duplicateMaterial, defaultDuplicateName, type LibraryItem,
 } from '../src/api.ts';
 
 const pending = {
@@ -280,4 +281,148 @@ test('findExactReadyVersion e isVersionReadyInLibrary exigem materialId, version
   assert.equal(isVersionReadyInLibrary([baseItem], { materialId: 'm1', versionId: 'v1' }), false);
   assert.equal(findExactReadyVersion([baseItem], { materialId: 'm1', versionId: 'v2' }), baseItem);
   assert.equal(isVersionReadyInLibrary([{ ...baseItem, status: 'PROCESSING' }], { materialId: 'm1', versionId: 'v2' }), false);
+});
+
+test('renameMaterial envia POST com novo nome e trata conflito 409', async t => {
+  const renamed: LibraryItem = {
+    materialId: 'm1',
+    versionId: 'v1',
+    name: 'Resumo de Biologia',
+    originalName: 'biologia.pdf',
+    status: 'READY',
+    coverage: 'FULL',
+    pagesWithoutText: [],
+    versionNumber: 1,
+    createdAt: '2026-04-10T10:00:00Z',
+    mediaType: 'application/pdf',
+    stats: { pageCount: 2, wordCount: 80, chunkCount: 2 },
+    topTerms: ['biologia'],
+  };
+
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(renamed, { status: 200 }));
+  const result = await renameMaterial('/knowledge/v1/collections/c1', 'm1', 'Resumo de Biologia');
+  assert.deepEqual(result, renamed);
+  assert.equal(fetch.mock.calls[0].arguments[0], '/knowledge/v1/collections/c1/materials/m1/rename');
+  const init = fetch.mock.calls[0].arguments[1] as RequestInit;
+  assert.equal(init.method, 'POST');
+  assert.deepEqual(JSON.parse(String(init.body)), { name: 'Resumo de Biologia' });
+
+  fetch.mock.mockImplementationOnce(async () =>
+    Response.json({ message: 'Já existe um material com esse nome.' }, { status: 409 }));
+  await assert.rejects(
+    renameMaterial('/knowledge/v1/collections/c1', 'm1', 'Duplicado'),
+    (err: unknown) => err instanceof ApiError && err.status === 409 && /Já existe/.test(err.message),
+  );
+});
+
+test('moveMaterial envia targetCollectionId e não repete mutação após 429', async t => {
+  const moved: LibraryItem = {
+    materialId: 'm1',
+    versionId: 'v1',
+    name: 'Apostila.pdf',
+    status: 'READY',
+    coverage: 'FULL',
+    pagesWithoutText: [],
+    versionNumber: 1,
+    createdAt: '2026-04-10T10:00:00Z',
+    mediaType: 'application/pdf',
+    stats: { pageCount: 1, wordCount: 50, chunkCount: 1 },
+    topTerms: [],
+  };
+
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(moved, { status: 200 }));
+  const result = await moveMaterial('/knowledge/v1/collections/c1', 'm1', 'c2');
+  assert.deepEqual(result, moved);
+  assert.equal(fetch.mock.calls[0].arguments[0], '/knowledge/v1/collections/c1/materials/m1/move');
+  const init = fetch.mock.calls[0].arguments[1] as RequestInit;
+  assert.equal(init.method, 'POST');
+  assert.deepEqual(JSON.parse(String(init.body)), { targetCollectionId: 'c2' });
+
+  fetch.mock.mockImplementationOnce(async () =>
+    Response.json({ message: 'Limite atingido.' }, { status: 429, headers: { 'Retry-After': '7' } }));
+  await assert.rejects(
+    moveMaterial('/knowledge/v1/collections/c1', 'm1', 'c2'),
+    (err: unknown) => err instanceof ApiError && err.status === 429 && /7 s/.test(err.message),
+  );
+  assert.equal(fetch.mock.callCount(), 2);
+});
+
+test('duplicateMaterial envia payload com ou sem name opcional e trata 409', async t => {
+  const copy: LibraryItem = {
+    materialId: 'm2',
+    versionId: 'v1',
+    name: 'Cópia de Guia.pdf',
+    originalName: 'Guia.pdf',
+    status: 'READY',
+    coverage: 'FULL',
+    pagesWithoutText: [],
+    versionNumber: 1,
+    createdAt: '2026-04-10T11:00:00Z',
+    mediaType: 'application/pdf',
+    stats: { pageCount: 3, wordCount: 100, chunkCount: 4 },
+    topTerms: ['guia'],
+  };
+
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(copy, { status: 201 }));
+  const res1 = await duplicateMaterial('/knowledge/v1/collections/c1', 'm1', 'c2', 'Cópia de Guia.pdf');
+  assert.deepEqual(res1, copy);
+  assert.equal(fetch.mock.calls[0].arguments[0], '/knowledge/v1/collections/c1/materials/m1/duplicate');
+  assert.deepEqual(
+    JSON.parse(String((fetch.mock.calls[0].arguments[1] as RequestInit).body)),
+    { targetCollectionId: 'c2', name: 'Cópia de Guia.pdf' },
+  );
+
+  await duplicateMaterial('/knowledge/v1/collections/c1', 'm1', 'c1', '   ');
+  assert.deepEqual(
+    JSON.parse(String((fetch.mock.calls[1].arguments[1] as RequestInit).body)),
+    { targetCollectionId: 'c1' },
+  );
+
+  fetch.mock.mockImplementationOnce(async () =>
+    Response.json({ message: 'Nome já existente na coleção de destino.' }, { status: 409 }));
+  await assert.rejects(
+    duplicateMaterial('/knowledge/v1/collections/c1', 'm1', 'c2', 'Guia.pdf'),
+    (err: unknown) => err instanceof ApiError && err.status === 409,
+  );
+});
+
+test('defaultDuplicateName gera prefixo em português e respeita limite de 255 caracteres', () => {
+  assert.equal(defaultDuplicateName('  Aula 01.pdf  '), 'Cópia de Aula 01.pdf');
+  assert.equal(defaultDuplicateName('   '), 'Cópia de material');
+  const unicodeLong = '📚_' + 'á'.repeat(260);
+  const unicodeResult = defaultDuplicateName(unicodeLong);
+  assert.ok(unicodeResult.length <= 255 && unicodeResult.startsWith('Cópia de '));
+  const longName = 'A'.repeat(260);
+  const result = defaultDuplicateName(longName);
+  assert.equal(result.length, 255);
+  assert.ok(result.startsWith('Cópia de '));
+});
+
+test('renameMaterial e duplicateMaterial não repetem mutação em 429/503 e respeitam AbortSignal', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ message: 'Limite atingido.' }, { status: 429, headers: { 'Retry-After': '1' } }));
+  await assert.rejects(
+    renameMaterial('/knowledge/v1/collections/c1', 'm1', 'Novo'),
+    (err: unknown) => err instanceof ApiError && err.status === 429,
+  );
+  assert.equal(fetch.mock.calls.length, 1);
+
+  fetch.mock.mockImplementationOnce(async () =>
+    Response.json({ message: 'Indisponível.' }, { status: 503, headers: { 'Retry-After': '1' } }));
+  await assert.rejects(
+    duplicateMaterial('/knowledge/v1/collections/c1', 'm1', 'c2'),
+    (err: unknown) => err instanceof ApiError && err.status === 503,
+  );
+  assert.equal(fetch.mock.calls.length, 2);
+
+  const ac = new AbortController();
+  ac.abort();
+  fetch.mock.mockImplementationOnce(async (_url, init) => {
+    assert.equal((init as RequestInit)?.signal?.aborted, true);
+    throw new DOMException('Aborted', 'AbortError');
+  });
+  await assert.rejects(
+    renameMaterial('/knowledge/v1/collections/c1', 'm1', 'Abortado', ac.signal),
+    { name: 'AbortError' },
+  );
 });

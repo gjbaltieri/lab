@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ApiError, centerExcerpt, downloadVersionFile, errorText, findExactReadyVersion, followVersion,
-  formatStats, getChunkContext, getCollectionLibrary, isVersionReadyInLibrary, locationLabel,
-  post, request, upload, versionLabel,
+  ApiError, centerExcerpt, defaultDuplicateName, downloadVersionFile, duplicateMaterial,
+  errorText, findExactReadyVersion, followVersion, formatStats, getChunkContext,
+  getCollectionLibrary, isVersionReadyInLibrary, locationLabel, moveMaterial, post,
+  renameMaterial, request, upload, versionLabel,
   type ChunkContext, type Collection, type Hit, type LibraryItem, type Material,
 } from './api.ts';
 import { HighlightedText } from './HighlightedText.tsx';
@@ -52,7 +53,23 @@ function Progress({
   );
 }
 
-export function Materials({ collection, expire }: { collection: Collection; expire: () => void }) {
+type OrgModalState =
+  | { type: 'rename'; item: LibraryItem }
+  | { type: 'move'; item: LibraryItem }
+  | { type: 'duplicate'; item: LibraryItem }
+  | null;
+
+export function Materials({
+  collection,
+  collections,
+  onCreateCollection,
+  expire,
+}: {
+  collection: Collection;
+  collections: Collection[];
+  onCreateCollection: (name: string) => Promise<Collection>;
+  expire: () => void;
+}) {
   const base = '/knowledge/v1/collections/' + collection.collectionId;
   const writable = collection.visibility === 'PRIVATE';
   const [items, setItems] = useState<LibraryItem[]>([]);
@@ -72,8 +89,20 @@ export function Materials({ collection, expire }: { collection: Collection; expi
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [deleting, setDeleting] = useState('');
+  const [openMenuId, setOpenMenuId] = useState('');
+  const [orgModal, setOrgModal] = useState<OrgModalState>(null);
+  const [modalNameInput, setModalNameInput] = useState('');
+  const [targetCollectionId, setTargetCollectionId] = useState('');
+  const [creatingCollection, setCreatingCollection] = useState(false);
+  const [newCollectionName, setNewCollectionName] = useState('');
+  const [modalBusy, setModalBusy] = useState(false);
+  const [modalError, setModalError] = useState('');
   const active = useRef<AbortController | null>(null);
   const chunkAbort = useRef<AbortController | null>(null);
+  const modalAbort = useRef<AbortController | null>(null);
+  const menuWrapRef = useRef<HTMLDivElement | null>(null);
+  const modalRef = useRef<HTMLDivElement | null>(null);
+  const modalOpenerRef = useRef<HTMLElement | null>(null);
 
   const clearResults = useCallback(() => {
     chunkAbort.current?.abort();
@@ -140,8 +169,102 @@ export function Materials({ collection, expire }: { collection: Collection; expi
     return () => {
       active.current?.abort();
       chunkAbort.current?.abort();
+      modalAbort.current?.abort();
     };
   }, [refresh]);
+
+  useEffect(() => {
+    if (!openMenuId) return;
+    const wrap = menuWrapRef.current;
+    const items = Array.from(wrap?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? []);
+    items[0]?.focus();
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setOpenMenuId('');
+        wrap?.querySelector<HTMLButtonElement>('.menu-trigger')?.focus();
+        return;
+      }
+      if (event.key === 'Tab') {
+        setOpenMenuId('');
+        return;
+      }
+      if (items.length === 0) return;
+      const currentIdx = items.indexOf(document.activeElement as HTMLButtonElement);
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        items[(currentIdx + 1) % items.length]?.focus();
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        items[(currentIdx - 1 + items.length) % items.length]?.focus();
+      } else if (event.key === 'Home') {
+        event.preventDefault();
+        items[0]?.focus();
+      } else if (event.key === 'End') {
+        event.preventDefault();
+        items[items.length - 1]?.focus();
+      }
+    }
+    function onPointerDown(event: PointerEvent) {
+      if (wrap && !wrap.contains(event.target as Node)) {
+        setOpenMenuId('');
+      }
+    }
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('pointerdown', onPointerDown);
+    };
+  }, [openMenuId]);
+
+  const closeOrgModal = useCallback(() => {
+    modalAbort.current?.abort();
+    setOrgModal(null);
+    setModalBusy(false);
+    setModalError('');
+    const opener = modalOpenerRef.current;
+    modalOpenerRef.current = null;
+    if (opener && opener.isConnected) {
+      queueMicrotask(() => opener.focus());
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!orgModal) return;
+    const dialog = modalRef.current;
+    if (dialog && !dialog.contains(document.activeElement)) {
+      const firstFocusable = dialog.querySelector<HTMLElement>(
+        'input:not(:disabled), select:not(:disabled), button:not(:disabled)'
+      );
+      firstFocusable?.focus();
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape' && !modalBusy) {
+        closeOrgModal();
+        return;
+      }
+      if (event.key === 'Tab' && dialog) {
+        const focusables = Array.from(
+          dialog.querySelectorAll<HTMLElement>(
+            'input:not(:disabled), select:not(:disabled), button:not(:disabled), [tabindex]:not([tabindex="-1"])'
+          )
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    }
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [orgModal, modalBusy, closeOrgModal]);
 
   function send(form: HTMLFormElement) {
     void run('Enviando material…', async signal => {
@@ -220,6 +343,150 @@ export function Materials({ collection, expire }: { collection: Collection; expi
       failed(err);
     } finally {
       setDownloadingId('');
+    }
+  }
+
+  const moveTargets = collections.filter(
+    c => c.visibility === 'PRIVATE' && c.collectionId !== collection.collectionId,
+  );
+  const duplicateTargets = collections.filter(c => c.visibility === 'PRIVATE');
+
+  function openOrgModal(type: 'rename' | 'move' | 'duplicate', item: LibraryItem) {
+    modalOpenerRef.current =
+      menuWrapRef.current?.querySelector<HTMLElement>('.menu-trigger') ??
+      (document.activeElement as HTMLElement | null);
+    setOpenMenuId('');
+    setDeleting('');
+    setModalError('');
+    setCreatingCollection(false);
+    setNewCollectionName('');
+    if (type === 'rename') {
+      setModalNameInput(item.name);
+    } else if (type === 'move') {
+      setTargetCollectionId(moveTargets[0]?.collectionId ?? '');
+      if (moveTargets.length === 0) setCreatingCollection(true);
+    } else {
+      setModalNameInput(defaultDuplicateName(item.name));
+      const defaultTarget = duplicateTargets.some(c => c.collectionId === collection.collectionId)
+        ? collection.collectionId
+        : (duplicateTargets[0]?.collectionId ?? '');
+      setTargetCollectionId(defaultTarget);
+    }
+    setOrgModal({ type, item });
+  }
+
+  async function createInlineCollection(): Promise<Collection | null> {
+    const trimmed = newCollectionName.trim();
+    if (!trimmed) {
+      setModalError('Informe o nome da nova coleção.');
+      return null;
+    }
+    const created = await onCreateCollection(trimmed);
+    setTargetCollectionId(created.collectionId);
+    setCreatingCollection(false);
+    setNewCollectionName('');
+    return created;
+  }
+
+  async function handleCreateCollectionClick() {
+    setModalError('');
+    setModalBusy(true);
+    try {
+      await createInlineCollection();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        closeOrgModal();
+        expire();
+        return;
+      }
+      setModalError(errorText(err));
+    } finally {
+      setModalBusy(false);
+    }
+  }
+
+  async function handleOrgSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!orgModal) return;
+    setModalError('');
+    setNotice('');
+    modalAbort.current?.abort();
+    const controller = new AbortController();
+    modalAbort.current = controller;
+    setModalBusy(true);
+
+    try {
+      if (orgModal.type === 'rename') {
+        const trimmedName = modalNameInput.trim();
+        if (!trimmedName) {
+          setModalError('Informe o novo nome do material.');
+          return;
+        }
+        const updated = await renameMaterial(base, orgModal.item.materialId, trimmedName, controller.signal);
+        if (controller.signal.aborted) return;
+        setItems(prev => prev.map(m => (m.materialId === updated.materialId ? updated : m)));
+        setViewer(curr => (curr && curr.item.materialId === updated.materialId ? { ...curr, item: updated } : curr));
+        setOrgModal(null);
+        setNotice(`Material renomeado para "${updated.name}".`);
+        return;
+      }
+
+      let resolvedTargetId = targetCollectionId;
+      let resolvedTargetName = collections.find(c => c.collectionId === resolvedTargetId)?.name ?? '';
+
+      if (creatingCollection) {
+        if (!newCollectionName.trim()) {
+          setModalError('Informe o nome da nova coleção ou cancele a criação.');
+          return;
+        }
+        const created = await createInlineCollection();
+        if (!created || controller.signal.aborted) return;
+        resolvedTargetId = created.collectionId;
+        resolvedTargetName = created.name;
+      }
+
+      if (!resolvedTargetId) {
+        setModalError('Selecione ou crie uma coleção privada de destino.');
+        return;
+      }
+
+      if (orgModal.type === 'move') {
+        await moveMaterial(base, orgModal.item.materialId, resolvedTargetId, controller.signal);
+        if (controller.signal.aborted) return;
+        setItems(prev => prev.filter(m => m.materialId !== orgModal.item.materialId));
+        if (viewer?.item.materialId === orgModal.item.materialId) setViewer(null);
+        clearResults();
+        setOrgModal(null);
+        setNotice(`Material movido para "${resolvedTargetName || 'outra coleção'}".`);
+        return;
+      }
+
+      const copyName = modalNameInput.trim();
+      const duplicated = await duplicateMaterial(
+        base,
+        orgModal.item.materialId,
+        resolvedTargetId,
+        copyName || undefined,
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      setOrgModal(null);
+      if (resolvedTargetId === collection.collectionId) {
+        setItems(prev => [duplicated, ...prev.filter(m => m.materialId !== duplicated.materialId)]);
+        setNotice(`Cópia "${duplicated.name}" criada nesta coleção.`);
+      } else {
+        setNotice(`Material duplicado para "${resolvedTargetName || 'coleção selecionada'}".`);
+      }
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      if (err instanceof ApiError && err.status === 401) {
+        closeOrgModal();
+        expire();
+        return;
+      }
+      setModalError(errorText(err));
+    } finally {
+      if (!controller.signal.aborted) setModalBusy(false);
     }
   }
 
@@ -427,82 +694,310 @@ export function Materials({ collection, expire }: { collection: Collection; expi
 
       {!busy && !error && !items.length && <p>Nenhum material nesta coleção.</p>}
 
-      {items.map(item => (
-        <article key={item.versionId} className="panel document">
-          <div>
-            <strong>{item.name}</strong>
-            <small>{versionLabel(item.versionNumber, item.createdAt)}</small>
-            {item.status === 'READY' && (
-              <small>{formatStats(item.stats, item.mediaType)}</small>
-            )}
-            <Progress base={base} item={item} failed={failed} onReady={silentReloadLibrary} />
-            {item.topTerms.length > 0 && (
-              <div className="terms-block">
-                <small>Termos frequentes</small>
-                <div className="terms-list">
-                  {item.topTerms.map(term => (
-                    <button
-                      key={term}
-                      type="button"
-                      className="term-chip"
-                      disabled={!!busy}
-                      onClick={() => {
-                        setQuery(term);
-                        executeSearch(term);
-                      }}
-                    >
-                      {term}
-                    </button>
-                  ))}
+      {items.map(item => {
+        const hasMenuActions = writable || item.status === 'READY';
+        const menuOpen = openMenuId === item.materialId;
+        return (
+          <article key={item.versionId} className="panel document">
+            <div>
+              <strong>{item.name}</strong>
+              {item.originalName && item.originalName !== item.name && (
+                <small className="original-name">Arquivo original: {item.originalName}</small>
+              )}
+              <small>{versionLabel(item.versionNumber, item.createdAt)}</small>
+              {item.status === 'READY' && (
+                <small>{formatStats(item.stats, item.mediaType)}</small>
+              )}
+              <Progress base={base} item={item} failed={failed} onReady={silentReloadLibrary} />
+              {item.topTerms.length > 0 && (
+                <div className="terms-block">
+                  <small>Termos frequentes</small>
+                  <div className="terms-list">
+                    {item.topTerms.map(term => (
+                      <button
+                        key={term}
+                        type="button"
+                        className="term-chip"
+                        disabled={!!busy}
+                        onClick={() => {
+                          setQuery(term);
+                          executeSearch(term);
+                        }}
+                      >
+                        {term}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
-            )}
-          </div>
+              )}
+            </div>
 
-          <div className="document-actions">
-            {item.status === 'READY' && (
-              <>
-                <button
-                  type="button"
-                  className="secondary"
-                  disabled={!!busy}
-                  onClick={() => setViewer({ item })}
-                >
-                  Abrir material
-                </button>
-                <button
-                  type="button"
-                  className="plain"
-                  disabled={downloadingId === item.versionId}
-                  onClick={() => void handleDownloadItem(item)}
-                >
-                  {downloadingId === item.versionId ? 'Baixando…' : 'Baixar original'}
-                </button>
-              </>
-            )}
-            {writable && (deleting === item.materialId ? (
-              <div>
-                <p>Excluir o arquivo e todas as versões? Esta ação é permanente.</p>
-                <button type="button" className="danger" disabled={!!busy} onClick={() => remove(item.materialId)}>
-                  Confirmar exclusão
-                </button>
-                <button type="button" className="plain" disabled={!!busy} onClick={() => setDeleting('')}>
-                  Cancelar
-                </button>
-              </div>
-            ) : (
+            <div className="document-actions">
+              {writable && deleting === item.materialId ? (
+                <div className="delete-confirm">
+                  <p>Excluir o arquivo e todas as versões? Esta ação é permanente.</p>
+                  <div className="row">
+                    <button type="button" className="danger" disabled={!!busy} onClick={() => remove(item.materialId)}>
+                      Confirmar exclusão
+                    </button>
+                    <button type="button" className="plain" disabled={!!busy} onClick={() => setDeleting('')}>
+                      Cancelar
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                hasMenuActions && (
+                  <div className="menu-wrap" ref={menuOpen ? menuWrapRef : undefined}>
+                    <button
+                      type="button"
+                      className="secondary menu-trigger"
+                      aria-label={`Ações para ${item.name}`}
+                      aria-haspopup="menu"
+                      aria-expanded={menuOpen}
+                      disabled={!!busy}
+                      onClick={() => setOpenMenuId(curr => (curr === item.materialId ? '' : item.materialId))}
+                    >
+                      <span aria-hidden="true">⋮</span>
+                    </button>
+                    {menuOpen && (
+                      <div className="menu-dropdown" role="menu" aria-label={`Ações para ${item.name}`}>
+                        {item.status === 'READY' && (
+                          <>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="menu-item"
+                              onClick={() => {
+                                setOpenMenuId('');
+                                setViewer({ item });
+                              }}
+                            >
+                              Abrir
+                            </button>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="menu-item"
+                              disabled={downloadingId === item.versionId}
+                              onClick={() => {
+                                setOpenMenuId('');
+                                void handleDownloadItem(item);
+                              }}
+                            >
+                              {downloadingId === item.versionId ? 'Baixando…' : 'Baixar'}
+                            </button>
+                          </>
+                        )}
+                        {writable && (
+                          <>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="menu-item"
+                              onClick={() => openOrgModal('rename', item)}
+                            >
+                              Renomear
+                            </button>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="menu-item"
+                              onClick={() => openOrgModal('move', item)}
+                            >
+                              Mover
+                            </button>
+                            {item.status === 'READY' && (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="menu-item"
+                                onClick={() => openOrgModal('duplicate', item)}
+                              >
+                                Duplicar
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="menu-item danger-item"
+                              onClick={() => {
+                                setOpenMenuId('');
+                                setDeleting(item.materialId);
+                              }}
+                            >
+                              Excluir
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )
+              )}
+            </div>
+          </article>
+        );
+      })}
+
+      {orgModal && (
+        <div
+          className="modal-backdrop"
+          onClick={event => {
+            if (event.target === event.currentTarget && !modalBusy) closeOrgModal();
+          }}
+        >
+          <div
+            ref={modalRef}
+            className="panel modal-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="org-modal-title"
+          >
+            <div className="between modal-head">
+              <h2 id="org-modal-title">
+                {orgModal.type === 'rename'
+                  ? 'Renomear material'
+                  : orgModal.type === 'move'
+                    ? 'Mover material'
+                    : 'Duplicar material'}
+              </h2>
               <button
                 type="button"
-                className="plain danger"
-                disabled={!!busy}
-                onClick={() => setDeleting(item.materialId)}
+                className="plain"
+                disabled={modalBusy}
+                onClick={closeOrgModal}
               >
-                Excluir
+                Fechar
               </button>
-            ))}
+            </div>
+
+            <p className="modal-subtitle">{orgModal.item.name}</p>
+
+            <form onSubmit={event => void handleOrgSubmit(event)}>
+              {orgModal.type === 'rename' && (
+                <label>
+                  Novo nome
+                  <input
+                    type="text"
+                    required
+                    maxLength={255}
+                    autoFocus
+                    disabled={modalBusy}
+                    value={modalNameInput}
+                    onChange={event => setModalNameInput(event.target.value)}
+                  />
+                </label>
+              )}
+
+              {(orgModal.type === 'move' || orgModal.type === 'duplicate') && (
+                <>
+                  {(() => {
+                    const targets = orgModal.type === 'move' ? moveTargets : duplicateTargets;
+                    return (
+                      <>
+                        {targets.length > 0 ? (
+                          <label>
+                            Coleção de destino
+                            <select
+                              disabled={modalBusy}
+                              autoFocus={orgModal.type === 'move'}
+                              value={targetCollectionId}
+                              onChange={event => setTargetCollectionId(event.target.value)}
+                            >
+                              {targets.map(c => (
+                                <option key={c.collectionId} value={c.collectionId}>
+                                  {c.name}
+                                  {c.collectionId === collection.collectionId ? ' (atual)' : ''}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        ) : (
+                          <p className="muted-context">
+                            Nenhuma outra coleção privada disponível. Crie uma nova coleção abaixo.
+                          </p>
+                        )}
+
+                        <div className="inline-create-wrap">
+                          <button
+                            type="button"
+                            className="plain"
+                            disabled={modalBusy}
+                            onClick={() => {
+                              setCreatingCollection(curr => {
+                                if (curr) setNewCollectionName('');
+                                return !curr;
+                              });
+                              setModalError('');
+                            }}
+                          >
+                            {creatingCollection ? 'Cancelar nova coleção' : '+ Criar nova coleção'}
+                          </button>
+
+                          {creatingCollection && (
+                            <div className="inline-create-box">
+                              <label>
+                                Nome da nova coleção
+                                <input
+                                  type="text"
+                                  maxLength={120}
+                                  placeholder="Ex.: Revisão ENEM"
+                                  disabled={modalBusy}
+                                  value={newCollectionName}
+                                  onChange={event => setNewCollectionName(event.target.value)}
+                                />
+                              </label>
+                              <button
+                                type="button"
+                                className="secondary"
+                                disabled={modalBusy || !newCollectionName.trim()}
+                                onClick={() => void handleCreateCollectionClick()}
+                              >
+                                Criar e selecionar
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </>
+                    );
+                  })()}
+
+                  {orgModal.type === 'duplicate' && (
+                    <label>
+                      Nome da cópia
+                      <input
+                        type="text"
+                        maxLength={255}
+                        autoFocus
+                        disabled={modalBusy}
+                        value={modalNameInput}
+                        onChange={event => setModalNameInput(event.target.value)}
+                      />
+                    </label>
+                  )}
+                </>
+              )}
+
+              {modalError && <p role="alert">{modalError}</p>}
+
+              <div className="row modal-actions">
+                <button type="button" className="plain" disabled={modalBusy} onClick={closeOrgModal}>
+                  Cancelar
+                </button>
+                <button type="submit" disabled={modalBusy}>
+                  {modalBusy
+                    ? 'Salvando…'
+                    : orgModal.type === 'rename'
+                      ? 'Salvar nome'
+                      : orgModal.type === 'move'
+                        ? 'Mover'
+                        : 'Duplicar'}
+                </button>
+              </div>
+            </form>
           </div>
-        </article>
-      ))}
+        </div>
+      )}
     </section>
   );
 }
