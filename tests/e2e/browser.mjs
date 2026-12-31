@@ -68,6 +68,27 @@ const selectFile = (name, content) => check(`(() => {
   input.dispatchEvent(new Event('change', {bubbles:true})); return true;
 })()`, name);
 
+// PDF ASCII com texto na primeira página e a segunda em branco.
+function mixedPdf() {
+  const content = 'BT /F1 16 Tf 20 100 Td (Clorofila vegetal) Tj ET\n';
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 320 240] >>',
+    '<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 5 0 R >> >> /Contents 6 0 R >>',
+    '<< /Type /Page /Parent 2 0 R /Resources << >> >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    `<< /Length ${content.length} >>\nstream\n${content}endstream`,
+  ];
+  let pdf = '%PDF-1.4\n';
+  const offsets = ['0000000000 65535 f '];
+  objects.forEach((object, i) => {
+    offsets.push(String(pdf.length).padStart(10, '0') + ' 00000 n ');
+    pdf += `${i + 1} 0 obj\n${object}\nendobj\n`;
+  });
+  return pdf + `xref\n0 ${offsets.length}\n${offsets.join('\n')}\n` +
+    `trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${pdf.length}\n%%EOF\n`;
+}
+
 try {
   const { targetId } = await call('Target.createTarget', { url: 'about:blank' });
   ({ sessionId } = await call('Target.attachToTarget', { targetId, flatten: true }));
@@ -79,20 +100,51 @@ try {
   await click('Cadastrar');
   await fill('name', 'Ecologia');
   await click('Criar coleção');
-  await selectFile('flora.md', '# Florestas\nO ipê floresce no inverno.');
+  const filename = 'flora<mark data-gaplab>.md';
+  const heading = '<em data-gaplab>Florestas</em>';
+  const excerpt = '<script type="text/plain" data-gaplab>inverno</script>';
+  await selectFile(filename, '# ' + heading + '\nO ipê floresce no ' + excerpt);
   await click('Enviar material');
-  await visible('flora.md');
+  await visible(filename);
   await visible('Pronto');
-  await fill('query', 'inverno');
+  // O analisador lexical do PostgreSQL ignora o interior de script.
+  await fill('query', 'floresce');
   await click('Pesquisar');
-  await visible('Florestas');
+  const plainText = () => check(`
+    document.querySelector('.result strong')?.textContent === ${JSON.stringify(filename)} &&
+    document.querySelector('.reference')?.textContent.includes(${JSON.stringify(heading)}) &&
+    document.querySelector('.excerpt')?.textContent.includes(${JSON.stringify(excerpt)}) &&
+    !document.querySelector('[data-gaplab]')`, 'nome, seção e trecho renderizados como texto');
+  await plainText();
   await click('Abrir trecho');
   await visible('Fechar trecho');
+  await plainText();
+  const identifiers = '[...document.querySelectorAll(".document details small")].map(n => n.textContent)';
+  const { result } = await call('Runtime.evaluate', { expression: identifiers, returnByValue: true });
+  const [material, version] = result.value;
+  if (!material || !version) throw Error('Identificadores ausentes na versão inicial');
+  await selectFile(filename, '# Cerrado\nVegetação adaptada à estiagem.');
+  await click('Enviar material');
+  await check(`(() => {
+    const ids = ${identifiers};
+    return ids.length === 2 && ids[0] === ${JSON.stringify(material)}
+      && ids[1] !== ${JSON.stringify(version)} && !!document.querySelector('.document .READY');
+  })()`, 'nova versão pronta no mesmo material');
+  await fill('query', 'estiagem');
+  await click('Pesquisar');
+  await visible('Seção · Cerrado');
   await call('Emulation.setDeviceMetricsOverride', {width: 375, height: 812, deviceScaleFactor: 1, mobile:true});
   await check('document.documentElement.scrollWidth <= innerWidth', 'largura móvel');
   await click('Excluir');
   await click('Confirmar exclusão');
   await visible('Acesso bloqueado');
+  await selectFile('plantas.pdf', mixedPdf());
+  await click('Enviar material');
+  await visible('Cobertura parcial. Páginas sem texto extraível: 2.');
+  await fill('query', 'clorofila');
+  await click('Pesquisar');
+  await visible('Página 1');
+  await visible('Clorofila vegetal');
   await selectFile('invalido.pdf', '%PDF-1.4 corrompido');
   await click('Enviar material');
   await visible('Arquivo inválido');
@@ -102,7 +154,7 @@ try {
   await click('Pesquisar');
   await visible('Abrir trecho');
   await check('!document.querySelector("input[type=file]")', 'demo sem upload');
-  console.log('CT-16 T-007 OK: conta, coleção, envio, busca, referência, móvel, exclusão, PDF inválido e demo');
+  console.log('CT-16 T-007 OK: conta, coleção, texto seguro, versões, busca, referência, móvel, exclusão, PDF misto e inválido, demo');
 } finally {
   const stopped = chrome.exitCode === null ? once(chrome, 'exit') : Promise.resolve();
   if (chrome.exitCode === null) await call('Browser.close').catch(() => chrome.kill());

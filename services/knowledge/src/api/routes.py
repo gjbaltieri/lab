@@ -150,8 +150,8 @@ def mount_materials(app: FastAPI, database_url: str, authorize: Callable) -> Non
             raise problem(401, "SESSION_EXPIRED", "Sessão expirada.")
         return Materials(database_url, directory, collection, owner), expires
 
-    def user_response(request: Request, payload, expires: datetime):
-        response = JSONResponse(payload)
+    def user_response(request: Request, payload, expires: datetime, *, status=200, headers=None):
+        response = JSONResponse(payload, status_code=status, headers=headers)
         ttl = max(0, int((expires - datetime.now(timezone.utc)).total_seconds()))
         response.set_cookie(SESSION, request.cookies[SESSION], max_age=ttl, expires=expires.astimezone(timezone.utc),
                             path="/", httponly=True, secure=secure, samesite="lax")
@@ -165,15 +165,17 @@ def mount_materials(app: FastAPI, database_url: str, authorize: Callable) -> Non
     @app.post(ROOT + "/materials")
     async def upload(collection_id: UUID, request: Request):
         interaction = uuid4()
-        await run_in_threadpool(access, request, collection_id, "UPLOAD", "BACKGROUND", interaction)
+        initial, _ = await run_in_threadpool(access, request, collection_id, "UPLOAD", "BACKGROUND", interaction)
         document = await uploaded_file(request)
-        repo, _ = await run_in_threadpool(access, request, collection_id, "UPLOAD", "USER", interaction)
+        repo, expires = await run_in_threadpool(access, request, collection_id, "UPLOAD", "USER", interaction)
+        if repo.owner_id != initial.owner_id:
+            raise Missing
         status, payload = await run_in_threadpool(repo.accept, *document, interaction)
         headers = {}
         if status == 202:
             headers["Location"] = VERSION.format(collection_id=collection_id, material_id=payload["materialId"],
                                                   version_id=payload["versionId"])
-        return JSONResponse(payload, status, headers=headers)
+        return user_response(request, payload, expires, status=status, headers=headers)
 
     @app.get(VERSION)
     def status(collection_id: UUID, material_id: UUID, version_id: UUID, request: Request):
@@ -198,6 +200,15 @@ def mount_materials(app: FastAPI, database_url: str, authorize: Callable) -> Non
 
     @app.delete(ROOT + "/materials/{material_id}")
     def delete(collection_id: UUID, material_id: UUID, request: Request):
-        repo, _ = access(request, collection_id, "DELETE", "USER", uuid4())
-        repo.delete(material_id)
-        return JSONResponse({"materialId": str(material_id), "status": "DELETING"}, status_code=202)
+        interaction = uuid4()
+        repo, _ = access(request, collection_id, "DELETE", "BACKGROUND", interaction)
+
+        def confirm() -> datetime:
+            confirmed, expires = access(request, collection_id, "DELETE", "USER", interaction)
+            if confirmed.owner_id != repo.owner_id:
+                raise Missing
+            return expires
+
+        expires = repo.delete(material_id, confirm)
+        return user_response(request, {"materialId": str(material_id), "status": "DELETING"},
+                             expires, status=202)

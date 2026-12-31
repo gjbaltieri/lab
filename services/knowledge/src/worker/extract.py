@@ -3,9 +3,11 @@
 import io
 import json
 import logging
+import os
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 MAX_BYTES = 5 * 1024 * 1024
 MAX_PAGES = 50
@@ -85,10 +87,14 @@ def extract(data, kind):
 
 
 def isolated_extract(data, kind):
+    # Herdar caminhos e locale sem expor credenciais de banco, broker ou serviços.
+    allowed = ("PATH", "PYTHONPATH", "LANG", "LC_ALL", "SYSTEMROOT")
+    env = {key: os.environ[key] for key in allowed if key in os.environ}
+    env["PYTHONUTF8"] = "1"
     result = subprocess.run(
         [sys.executable, "-m", "src.worker.extract", kind],
         input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-        timeout=12, check=True, env={"PYTHONUTF8": "1"},
+        timeout=12, check=True, env=env, cwd=Path(__file__).resolve().parents[2],
     )
     parsed = json.loads(result.stdout)
     if "error" in parsed:
@@ -96,12 +102,16 @@ def isolated_extract(data, kind):
     return parsed
 
 
-if __name__ == "__main__":
+def limit_resources():
     import resource
 
-    logging.disable(logging.CRITICAL)
     resource.setrlimit(resource.RLIMIT_CPU, (8, 9))
     resource.setrlimit(resource.RLIMIT_AS, (384 << 20, 384 << 20))
+
+
+if __name__ == "__main__":
+    logging.disable(logging.CRITICAL)
+    limit_resources()
     try:
         result = extract(sys.stdin.buffer.read(MAX_BYTES + 1), sys.argv[1])
     except InvalidDocument as exc:

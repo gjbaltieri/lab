@@ -2,7 +2,9 @@
 import hashlib
 import os
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 import psycopg
@@ -149,14 +151,20 @@ class Materials:
             row = conn.execute(_VERSIONS + " AND v.id=%s", (*self.scope, version_id)).fetchone()
             return 202, material(row)
 
-    def delete(self, material_id: uuid.UUID) -> None:
+    def delete(self, material_id: uuid.UUID, confirm: Callable[[], datetime]) -> datetime:
         with self.connect() as conn:
-            if not conn.execute("""
-                UPDATE materials SET status='DELETING'
+            # O vínculo permanece estável até a confirmação do Study e o commit.
+            row = conn.execute("""
+                SELECT status FROM materials
                 WHERE collection_id=%s AND owner_id=%s AND id=%s AND status<>'DELETED'
-                RETURNING id
-            """, (*self.scope, material_id)).fetchone():
+                FOR UPDATE
+            """, (*self.scope, material_id)).fetchone()
+            if not row:
                 raise Missing
+            expires = confirm()
+            if row["status"] != "DELETING":
+                conn.execute("UPDATE materials SET status='DELETING' WHERE id=%s", (material_id,))
+            return expires
 
     def search(self, query: str) -> list[dict]:
         with self.connect() as conn:

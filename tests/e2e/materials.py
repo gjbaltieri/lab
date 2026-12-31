@@ -72,6 +72,8 @@ base = ROOT + user.post(STUDY + "/collections", json={"name": "Ciências"}).json
 materials = base + "/materials"
 public = ROOT + demo.get(STUDY + "/collections").json()[0]["collectionId"]
 sample = ("aula.md", "# Óptica\nRefração luminosa".encode(), MD)
+anonymous = httpx.post("http://gateway" + materials, headers={"Origin": ORIGIN}, files={"file": sample})
+assert anonymous.status_code == 401 and "set-cookie" not in anonymous.headers
 query = {"query": "revisão", "mode": "LEXICAL"}
 response = demo.post(public + "/search", json=query)
 assert response.json()["results"] and "Max-Age=" in response.headers["set-cookie"]
@@ -82,6 +84,7 @@ assert upload(("grande.md", b"x" * (5 * 1024 * 1024 + 1), MD)).status_code == 41
 with ThreadPoolExecutor(2) as pool:
     responses = sorted(pool.map(upload, [sample, sample]), key=lambda r: r.status_code)
 assert [r.status_code for r in responses] == [200, 202], [r.status_code for r in responses]
+assert all("Max-Age=" in r.headers["set-cookie"] for r in responses)
 assert responses[0].json()["versionId"] == responses[1].json()["versionId"]
 first = finish(responses[1])
 hit = search("refração")[0]
@@ -92,17 +95,28 @@ internal = f"http://localhost:8000/knowledge/v1/internal/collections/{base.split
 service = {"Authorization": "Bearer " + os.environ["INTERNAL_SERVICE_TOKEN"]}
 assert httpx.post(internal, json=hit["source"], headers=service).status_code == 204
 target = materials + "/" + first["materialId"]
+own_other = ROOT + user.post(STUDY + "/collections", json={"name": "História"}).json()["collectionId"]
+assert not user.get(own_other + "/materials").json()
+assert not user.post(own_other + "/search", json={"query": "refração", "mode": "LEXICAL"}).json()["results"]
+for url in (path, responses[1].headers["Location"]):
+    assert user.get(url.replace(base, own_other)).status_code == 404
+wrong_collection = user.delete(target.replace(base, own_other))
+assert wrong_collection.status_code == 404 and "set-cookie" not in wrong_collection.headers
 for intruder in [other, demo]:
     for response in [intruder.get(materials), intruder.get(path), intruder.get(responses[1].headers["Location"]),
                      intruder.post(base + "/search", json=query), intruder.delete(target),
                      intruder.post(materials, files={"file": sample})]:
         assert response.status_code in (403, 404), response.status_code
         assert "Refração" not in response.text
-print("CT-01/03/08/14/15 OK: escopo, autorização, limites, demo, concorrência e fonte Markdown")
+print("CT-01/03/08/15 OK: isolamento entre usuários e coleções, demo, concorrência e fonte Markdown")
 second = finish(upload(("aula.md", b"# Luz\nPrismas", MD)))
 assert first["materialId"] == second["materialId"] and first["versionId"] != second["versionId"]
+replay = upload(sample)
+assert replay.status_code == 200 and replay.json()["versionId"] == first["versionId"]
+assert [m["versionId"] for m in user.get(materials).json()] == [second["versionId"]]
 assert not search("refração") and search("prismas") and user.get(path).status_code == 200
-assert user.delete(target).status_code == 202
+deleted = user.delete(target)
+assert deleted.status_code == 202 and "Max-Age=" in deleted.headers["set-cookie"]
 assert httpx.post(internal, json=hit["source"], headers=service).status_code == 404
 assert user.get(path).status_code == 404 and not search("prismas")
 with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as db:
@@ -112,6 +126,7 @@ with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as db:
         time.sleep(.25)
     else:
         raise AssertionError("Exclusão não reconciliada")
+    assert db.execute("SELECT name FROM materials WHERE id=%s", (first["materialId"],)).fetchone() == (None,)
     for item in (first, second):
         assert not (Path(os.environ["PRIVATE_STORAGE_DIR"]) / item["versionId"]).exists()
         assert not db.execute("SELECT 1 FROM chunks WHERE version_id=%s", (item["versionId"],)).fetchone()

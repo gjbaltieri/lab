@@ -9,21 +9,32 @@ import psycopg
 from src.db import PgKnowledgeStore
 from src.worker.jobs import COMMAND, parse_command, process, reconcile, sweep_files
 
+STUDY_EVENTS = (
+    "DocumentReady.v1",
+    "DocumentFailed.v1",
+    "EmbeddingStatusChanged.v1",
+    "DocumentDeleted.v1",
+)
+
 
 def assert_topology(channel: pika.adapters.blocking_connection.BlockingChannel) -> None:
-    channel.exchange_declare(exchange="knowledge.commands", exchange_type="direct", durable=True)
-    channel.exchange_declare(exchange="knowledge.events", exchange_type="direct", durable=True)
-
-    channel.queue_declare(queue="knowledge.process.v1.dlq", durable=True)
-    channel.queue_declare(
-        queue="knowledge.process.v1",
-        durable=True,
-        arguments={
-            "x-dead-letter-exchange": "",
-            "x-dead-letter-routing-key": "knowledge.process.v1.dlq",
-        },
-    )
-    channel.queue_bind(queue="knowledge.process.v1", exchange="knowledge.commands", routing_key="ProcessDocument.v1")
+    # O primeiro publish deve poder ocorrer mesmo antes do healthcheck de Study.
+    for exchange, queue, keys in (
+        ("knowledge.commands", "knowledge.process.v1", (COMMAND,)),
+        ("knowledge.events", "study.materials.v1", STUDY_EVENTS),
+    ):
+        channel.exchange_declare(exchange=exchange, exchange_type="direct", durable=True)
+        channel.queue_declare(queue=f"{queue}.dlq", durable=True)
+        channel.queue_declare(
+            queue=queue,
+            durable=True,
+            arguments={
+                "x-dead-letter-exchange": "",
+                "x-dead-letter-routing-key": f"{queue}.dlq",
+            },
+        )
+        for key in keys:
+            channel.queue_bind(queue=queue, exchange=exchange, routing_key=key)
 
 
 def ensure_schema_ready(store: PgKnowledgeStore) -> None:
@@ -36,6 +47,7 @@ def log(msg, level="info", **fields):
 
 
 def publish(db, ch):
+    repair_routes = False
     with db.transaction():
         rows = db.execute("""
             SELECT id, type, payload FROM outbox_events
@@ -43,15 +55,28 @@ def publish(db, ch):
             ORDER BY available_at, id LIMIT 10 FOR UPDATE SKIP LOCKED
         """).fetchall()
         for event_id, kind, envelope in rows:
-            ch.basic_publish(
-                exchange="knowledge.commands" if kind == COMMAND else "knowledge.events",
-                routing_key=kind, mandatory=True,
-                body=json.dumps(envelope).encode(),
-                properties=pika.BasicProperties(
-                    delivery_mode=2, content_type="application/json", message_id=str(event_id)),
-            )
-            # Em modo confirm_delivery, Basic.Nack e Basic.Return geram exceção.
+            try:
+                ch.basic_publish(
+                    exchange="knowledge.commands" if kind == COMMAND else "knowledge.events",
+                    routing_key=kind, mandatory=True,
+                    body=json.dumps(envelope).encode(),
+                    properties=pika.BasicProperties(
+                        delivery_mode=2, content_type="application/json", message_id=str(event_id)),
+                )
+            except (pika.exceptions.UnroutableError, pika.exceptions.NackError) as exc:
+                # Só adiar a linha afetada, mantendo o eventId e liberando a fila
+                # para consumo. Uma falha de conexão ainda desfaz a transação.
+                db.execute("""
+                    UPDATE outbox_events SET available_at=now()+interval '5 seconds'
+                    WHERE id=%s
+                """, (event_id,))
+                log("publish_deferred", "warn", eventId=str(event_id), error=type(exc).__name__)
+                if isinstance(exc, pika.exceptions.UnroutableError):
+                    repair_routes = True
+                continue
             db.execute("UPDATE outbox_events SET published_at=now() WHERE id=%s", (event_id,))
+    if repair_routes:
+        assert_topology(ch)
 
 
 def run(db, broker, storage):

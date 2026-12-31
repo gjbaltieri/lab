@@ -37,6 +37,20 @@ test('não reenvia mutação após 503', async t => {
   assert.equal(fetch.mock.callCount(), 1);
 });
 
+for (const [status, seconds, retryable, expected] of [
+  [429, '16', true, 'Limite atingido. Tente novamente em 16 s.'],
+  [503, '1', false, 'Limite atingido.'],
+] as const) {
+  test(`não repete GET com Retry-After de ${seconds}s e retryable=${retryable}`, async t => {
+    const fetch = t.mock.method(globalThis, 'fetch', async () =>
+      Response.json({ message: 'Limite atingido.', retryable }, { status, headers: { 'Retry-After': seconds } }));
+    const sleep = t.mock.method(globalThis, 'setTimeout');
+    await assert.rejects(request('/knowledge/v1/test'), { name: 'Error', status, message: expected });
+    assert.equal(fetch.mock.callCount(), 1);
+    assert.equal(sleep.mock.callCount(), 0);
+  });
+}
+
 test('polling usa a versão original e intervalos crescentes até READY', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ ...pending, status: 'READY' }));

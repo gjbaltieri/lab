@@ -38,6 +38,21 @@ A [revisão independente](https://github.com/gjbaltieri/lab/blob/8cdbb85/docs/re
 - **R2 — Sessão DEMO.** Validar a renovação via Knowledge com cliente que respeite a expiração do cookie. Testar falha entre gravações e duplicatas simultâneas no PostgreSQL.
 - **R3 — CI e T005-I6.** A CI verifica duas DLQs e cinco ligações. Falta testar entrega e rejeição de mensagens, comparar respostas HTTP reais com OpenAPI e documentar cadastro e login. Ampliar o teste de atualização para executar o serviço com dados anteriores, incluindo coleção privada e sessão DEMO.
 
+## Sugestões não bloqueantes da revisão T-007
+
+Origem no [parecer de 61add4b](https://github.com/gjbaltieri/lab/blob/61add4b/docs/reviews/T-007-independent-review.md). Itens para planejamento, sem autorização de execução.
+
+| ID | Impacto e momento sugerido | Critério de verificação |
+| --- | --- | --- |
+| T007-S1 | Médio · sessão, antes do piloto | Diferenciar login em outra aba de expiração ao receber BroadcastChannel. Validar troca de usuário sem exibir dados anteriores. |
+| T007-S2 | Baixo · acessibilidade, refinamento da interface | Ordenar h1 e h2 na biblioteca e espaçar ações de confirmação e cancelamento da exclusão. |
+| T007-S3 | Baixo · validação de upload | Remover espaços do tipo de mídia antes dos parâmetros e testar a rejeição explícita dos nomes `.` e `..`. |
+| T007-S4 | Médio · autorização, próxima revisão de upload | Verificar cota antes de confirmar USER, preservando a atomicidade da reserva e o reenvio idempotente. |
+| T007-S5 | Baixo · operação local | Padronizar Retry-After no 503 de saúde de Knowledge e alinhar os comentários de test_knowledge.py às cinco tabelas. |
+| T007-S6 | Baixo · desempenho, antes de ampliar carga | Medir o plano de reconcile com índice parcial de status e lease_until para PROCESSING. |
+| T007-S7 | Médio · gateway, antes do piloto | Declarar application/json nos 403 e configurar e testar timeouts explícitos de proxy. |
+| T007-S8 | Médio · reprodutibilidade e custo da CI | Avaliar concurrency por branch no Actions e usar npm ci nos Dockerfiles de Study e Web com lockfiles. |
+
 ## Reserva de tarefa
 
 - ID:

@@ -70,6 +70,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Validar roteamento em broker vazio antes do Study
+        run: |
+          docker compose -p gaplab-ci -f infra/local/docker-compose.yml up -d --wait postgres rabbitmq
+          docker compose -p gaplab-ci -f infra/local/docker-compose.yml run --build --rm --no-deps -T knowledge-worker python - < tests/e2e/broker_boot.py
       - name: Subir stack Compose
         run: docker compose -p gaplab-ci -f infra/local/docker-compose.yml up -d --build
       - name: Aguardar healthchecks
@@ -225,6 +229,13 @@ jobs:
         run: |
           docker compose -p gaplab-ci -f infra/local/docker-compose.yml exec -T knowledge-worker python - < tests/e2e/recovery.py
           docker compose -p gaplab-ci -f infra/local/docker-compose.yml exec -T knowledge-api python - < tests/e2e/materials.py
+      - name: Validar cotas concorrentes e exclusão pendente no PostgreSQL
+        run: |
+          compose() { docker compose -p gaplab-ci -f infra/local/docker-compose.yml "$@"; }
+          compose stop -t 2 knowledge-worker
+          compose exec -T -e WORKER_STOPPED=1 knowledge-api python - < tests/e2e/quotas.py
+          compose start knowledge-worker
+          compose exec -T knowledge-api python - < tests/e2e/quotas.py
       - uses: actions/setup-node@v4
         with:
           node-version: "22"

@@ -29,7 +29,9 @@ services:
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      # A sonda não deve criar o cookie Erlang como root durante o primeiro boot.
+      test: ["CMD-SHELL", "test -s /var/lib/rabbitmq/.erlang.cookie && exec su-exec rabbitmq rabbitmq-diagnostics -q check_running"]
+      start_period: 20s
       interval: 5s
       timeout: 5s
       retries: 10

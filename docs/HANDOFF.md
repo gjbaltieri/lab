@@ -488,3 +488,11 @@ Gustavo autorizou a Fase 2 sobre `0053a30`. Entrega em `codex/t-007-materials` p
 Três subagentes nativos trabalharam em paralelo. `/root/api007` implementou autorização delegada, persistência, busca e testes HTTP. `/root/worker007` implementou extração, publicação e consumo RabbitMQ, reconciliação e testes de recuperação. `/root/web007` implementou a interface React, sondagem e testes de espera. O Codex consolidou a migração, o envelope da outbox, Compose, gateway, OpenAPIs, testes HTTP integrados, Chrome e CI.
 
 Passaram 46 testes unitários, contratos estáticos, integração com PostgreSQL e RabbitMQ e jornada de materiais no Chrome. T005-S3 incluída nos dois OpenAPIs e no cliente. O teste de mensagens cobre também parte da T005-I6. As demais pendências anteriores continuam registradas. Para a revisão, priorizar a política de versões por nome e hash, as cotas locais, a recuperação de reservas, a autorização por coleção e a exclusão multiversão. Sem merge, implantação ou início da T-008.
+
+## 31/12/2026 — T-007 — Codex — resposta à revisão de 61add4b
+
+Correções em `codex/t-007-materials` sobre `2ca2937`, aguardando reconferência do Antigravity. A [matriz de correções e reprodução](T-007.md) cobre B1, B2 e I1 a I8 do [parecer independente](https://github.com/gjbaltieri/lab/blob/61add4b/docs/reviews/T-007-independent-review.md). Sugestões agrupadas em T007-S1 a T007-S8 no [backlog](TASKS.md).
+
+Três subagentes atuaram em paralelo. `/root/fixworker` corrigiu publicação e extração, `/root/fixapi` tratou vínculo, cookie e multipart e `/root/fixweb` ampliou os testes do cliente e navegador. O Codex corrigiu a sonda do RabbitMQ, integrou os testes e validou a topologia antes de Study, autorização, exclusão e cotas com serviços reais.
+
+Passaram localmente 60 testes unitários, contratos, typechecks Web e Study, duas partidas com volumes novos, recuperação, materiais, cotas no PostgreSQL 16.16 e Chrome. O teste de cotas mediu um envio simultâneo aceito, dez materiais e cinquenta versões válidas, com HTTP 429 além de cada limite. Os novos cenários integram o job integration-compose. Sem alteração de volumes anteriores, merge ou início da T-008. Estado IN_REVIEW.
