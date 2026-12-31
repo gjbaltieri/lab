@@ -95,7 +95,7 @@ class WorkerReadingUxTests(unittest.TestCase):
     def test_reconcile_legacy_version_preserves_chunk_uuids_and_order(self):
         vid = uuid.uuid4()
         c0_id, c1_id, c2_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-        content_bytes = b"# Secao\nMesmo texto"
+        content_bytes = b"Intro\n# Secao\nTexto 1\n# Fim\nTexto 2"
         digest = hashlib.sha256(content_bytes).hexdigest()
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -112,11 +112,11 @@ class WorkerReadingUxTests(unittest.TestCase):
                 MagicMock(fetchall=lambda: [(demo_vid, "text/markdown", "demo-v1"), (vid, "text/markdown", digest)]),
                 # SELECT status FROM material_versions FOR UPDATE
                 MagicMock(fetchone=lambda: ("READY",)),
-                # SELECT chunks FOR UPDATE (stored out of order, with duplicate text)
+                # SELECT chunks FOR UPDATE (stored out of order, unique content)
                 MagicMock(fetchall=lambda: [
-                    (c1_id, "Secao", "Mesmo texto", None),
+                    (c1_id, "Secao", "Texto 1", None),
                     (c0_id, "Inicio", "Intro", None),
-                    (c2_id, "Secao", "Mesmo texto", None),
+                    (c2_id, "Fim", "Texto 2", None),
                 ]),
                 # UPDATE material_versions
                 None,
@@ -128,14 +128,14 @@ class WorkerReadingUxTests(unittest.TestCase):
             extracted = {
                 "chunks": [
                     ({"section": "Inicio"}, "Intro"),
-                    ({"section": "Secao"}, "Mesmo texto"),
-                    ({"section": "Secao"}, "Mesmo texto"),
+                    ({"section": "Secao"}, "Texto 1"),
+                    ({"section": "Fim"}, "Texto 2"),
                 ],
                 "missing": [],
                 "pageCount": None,
                 "wordCount": 5,
                 "chunkCount": 3,
-                "topTerms": ["Mesmo", "texto", "Intro"],
+                "topTerms": ["Texto", "Intro"],
             }
             with patch("src.worker.jobs.isolated_extract", return_value=extracted):
                 reconcile(conn, storage)
@@ -143,6 +143,158 @@ class WorkerReadingUxTests(unittest.TestCase):
             update_sql, updates = cur.executemany.call_args.args
             self.assertIn("UPDATE chunks SET chunk_index=%s WHERE id=%s", update_sql)
             self.assertEqual(updates, [(0, c0_id), (1, c1_id), (2, c2_id)])
+
+    def test_reconcile_refuses_ambiguous_duplicate_chunks(self):
+        vid = uuid.uuid4()
+        c0_id, c1_id, c2_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        content_bytes = b"# Secao\nMesmo texto"
+        digest = hashlib.sha256(content_bytes).hexdigest()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            storage = Path(tmp)
+            (storage / str(vid)).write_bytes(content_bytes)
+
+            conn = MagicMock()
+            conn.transaction.return_value = nullcontext()
+            conn.execute.side_effect = [
+                MagicMock(fetchone=lambda: None),  # deleting materials
+                MagicMock(fetchall=lambda: [(vid, "text/markdown", digest)]),
+                MagicMock(fetchone=lambda: ("READY",)),
+                MagicMock(fetchall=lambda: [
+                    (c0_id, "Secao", "Mesmo texto", None),
+                    (c1_id, "Outra", "Vizinho A", None),
+                    (c2_id, "Secao", "Mesmo texto", None),
+                ]),
+                None,  # UPDATE material_versions SET reconcile_attempts = reconcile_attempts + 1 ...
+                None,  # UPDATE outbox_events
+            ]
+            cur = conn.cursor.return_value.__enter__.return_value
+            extracted = {
+                "chunks": [
+                    ({"section": "Secao"}, "Mesmo texto"),
+                    ({"section": "Outra"}, "Vizinho A"),
+                    ({"section": "Secao"}, "Mesmo texto"),
+                ],
+                "missing": [],
+                "pageCount": None,
+                "wordCount": 6,
+                "chunkCount": 3,
+                "topTerms": ["Mesmo", "texto"],
+            }
+            with patch("src.worker.jobs.isolated_extract", return_value=extracted):
+                reconcile(conn, storage)
+
+            cur.executemany.assert_not_called()
+            backoff_calls = [
+                c.args for c in conn.execute.call_args_list
+                if "reconcile_attempts = reconcile_attempts + 1" in c.args[0]
+            ]
+            self.assertEqual(len(backoff_calls), 1)
+            self.assertEqual(backoff_calls[0][1], (vid,))
+
+    def test_reconcile_isolates_failures_so_seventh_version_progresses(self):
+        v1 = uuid.uuid4()
+        broken = [uuid.uuid4() for _ in range(5)]
+        v7 = uuid.uuid4()
+        v1_chunks = [(uuid.uuid4(), "Inicio", "Primeiro material")]
+        v7_chunks = [(uuid.uuid4(), "Inicio", "Setimo material"), (uuid.uuid4(), "Fim", "Conclusao")]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            storage = Path(tmp)
+            b1 = b"Primeiro material"
+            b7 = b"Setimo material\n# Fim\nConclusao"
+            (storage / str(v1)).write_bytes(b1)
+            (storage / str(v7)).write_bytes(b7)
+            h1 = hashlib.sha256(b1).hexdigest()
+            h7 = hashlib.sha256(b7).hexdigest()
+
+            versions = {
+                v1: {"media": "text/markdown", "hash": h1, "attempts": 0, "retry_at": None,
+                     "chunks": [[cid, sec, txt, None] for cid, sec, txt in v1_chunks]},
+                **{
+                    vid: {"media": "text/markdown", "hash": f"missing-{i}", "attempts": 0, "retry_at": None,
+                          "chunks": [[uuid.uuid4(), "Inicio", f"Quebrado {i}", None]]}
+                    for i, vid in enumerate(broken)
+                },
+                v7: {"media": "text/markdown", "hash": h7, "attempts": 0, "retry_at": None,
+                     "chunks": [[cid, sec, txt, None] for cid, sec, txt in v7_chunks]},
+            }
+            order = [v1, *broken, v7]
+
+            class FakeConn:
+                def transaction(self):
+                    return nullcontext()
+
+                def cursor(self):
+                    conn_self = self
+
+                    class Cur:
+                        def __enter__(self):
+                            return self
+
+                        def __exit__(self, *args):
+                            return False
+
+                        def executemany(self, sql, params):
+                            if "UPDATE chunks SET chunk_index=%s WHERE id=%s" in sql:
+                                for idx, cid in params:
+                                    for v in versions.values():
+                                        for row in v["chunks"]:
+                                            if row[0] == cid:
+                                                row[3] = idx
+
+                    return Cur()
+
+                def execute(self, sql, params=()):
+                    if "FROM materials WHERE status='DELETING'" in sql:
+                        return MagicMock(fetchone=lambda: None)
+                    if "FROM material_versions v" in sql and "LIMIT 5" in sql:
+                        eligible = [
+                            vid for vid in order
+                            if versions[vid]["retry_at"] is None
+                            and any(c[3] is None for c in versions[vid]["chunks"])
+                        ]
+                        eligible.sort(key=lambda vid: (versions[vid]["attempts"], order.index(vid)))
+                        rows = [(vid, versions[vid]["media"], versions[vid]["hash"]) for vid in eligible[:5]]
+                        return MagicMock(fetchall=lambda: rows)
+                    if "SELECT status FROM material_versions WHERE id=%s FOR UPDATE" in sql:
+                        return MagicMock(fetchone=lambda: ("READY",))
+                    if "SELECT id, page_or_section, content, chunk_index FROM chunks WHERE version_id=%s FOR UPDATE" in sql:
+                        vid = params[0]
+                        return MagicMock(fetchall=lambda: [tuple(c) for c in versions[vid]["chunks"]])
+                    if "reconcile_attempts = reconcile_attempts + 1" in sql:
+                        vid = params[0]
+                        versions[vid]["attempts"] += 1
+                        versions[vid]["retry_at"] = "deferred"
+                        return MagicMock()
+                    return MagicMock()
+
+            def fake_extract(data, kind):
+                if data == b1:
+                    return {
+                        "chunks": [({"section": "Inicio"}, "Primeiro material")],
+                        "missing": [], "pageCount": None, "wordCount": 2, "chunkCount": 1, "topTerms": ["Primeiro"],
+                    }
+                return {
+                    "chunks": [({"section": "Inicio"}, "Setimo material"), ({"section": "Fim"}, "Conclusao")],
+                    "missing": [], "pageCount": None, "wordCount": 3, "chunkCount": 2, "topTerms": ["Setimo"],
+                }
+
+            conn = FakeConn()
+            with patch("src.worker.jobs.isolated_extract", side_effect=fake_extract):
+                # Ciclo 1: repara v1 e adia broken[0..3] (limite 5)
+                reconcile(conn, storage)
+                # Ciclo 2: repara v7 e adia broken[4]
+                reconcile(conn, storage)
+
+            self.assertEqual([c[3] for c in versions[v1]["chunks"]], [0])
+            self.assertEqual(versions[v1]["chunks"][0][0], v1_chunks[0][0])
+            self.assertEqual([c[3] for c in versions[v7]["chunks"]], [0, 1])
+            self.assertEqual([c[0] for c in versions[v7]["chunks"]], [c[0] for c in v7_chunks])
+            for vid in broken:
+                self.assertEqual(versions[vid]["attempts"], 1)
+                self.assertEqual(versions[vid]["retry_at"], "deferred")
+                self.assertIsNone(versions[vid]["chunks"][0][3])
 
 
 class LibraryAndReadingApiTests(unittest.TestCase):
@@ -340,3 +492,21 @@ class LibraryAndReadingApiTests(unittest.TestCase):
         self.http.reset_mock()
         self.assertEqual(self.client.get(f"{self.version_url}/chunks/{self.chunk_id}/context?before=4").status_code, 400)
         self.http.assert_not_called()
+
+    def test_get_version_file_refuses_corrupt_bytes_on_hash_mismatch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            storage = Path(tmp)
+            (storage / str(self.version_id)).write_bytes(b"corrupted bytes")
+            repo = Materials("postgresql://unused", storage, self.collection_id, self.owner_id)
+            conn = MagicMock()
+            conn.execute.return_value = MagicMock(fetchone=lambda: {
+                "name": "Original.pdf",
+                "media_type": "application/pdf",
+                "content_hash": hashlib.sha256(b"%PDF-1.7 original").hexdigest(),
+                "status": "READY",
+            })
+            with patch.object(Materials, "connect", return_value=nullcontext(conn)):
+                with self.assertRaises(Missing):
+                    repo.version_file(self.material_id, self.version_id, read_content=False)
+                with self.assertRaises(Missing):
+                    repo.version_file(self.material_id, self.version_id, read_content=True)

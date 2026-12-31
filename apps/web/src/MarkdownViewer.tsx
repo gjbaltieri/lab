@@ -22,7 +22,7 @@ export function MarkdownViewer({
   onExpire: () => void;
 }) {
   const [mode, setMode] = useState<ViewerMode>('original');
-  const [content, setContent] = useState('');
+  const [content, setContent] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');
@@ -32,6 +32,7 @@ export function MarkdownViewer({
     const controller = new AbortController();
     setLoading(true);
     setError('');
+    setContent(null);
 
     fetchVersionFileBlob(base, item, 'inline', controller.signal)
       .then(blob => blob.text())
@@ -40,6 +41,7 @@ export function MarkdownViewer({
       })
       .catch(err => {
         if (controller.signal.aborted) return;
+        setContent(null);
         if (err instanceof ApiError && err.status === 401) {
           onExpire();
           return;
@@ -108,7 +110,7 @@ export function MarkdownViewer({
 
       {error && <p role="alert">{error}</p>}
       {mode === 'original' ? (
-        loading ? <p role="status">Carregando Markdown…</p> : (
+        loading ? <p role="status">Carregando Markdown…</p> : content !== null ? (
           <div className="markdown-body">
             <ReactMarkdown
               urlTransform={url => safeMarkdownUrl(url)}
@@ -132,7 +134,7 @@ export function MarkdownViewer({
               {content}
             </ReactMarkdown>
           </div>
-        )
+        ) : null
       ) : (
         <ExtractedChunksView base={base} item={item} query={query} onExpire={onExpire} />
       )}

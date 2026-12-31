@@ -84,16 +84,19 @@ mark { background: #fff0bf; color: #173e36; padding: 0 .16em; border-radius: 4px
 .viewer-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .75rem; padding: .75rem; background: #f7f6ee; border: 1px solid var(--line); border-radius: 12px; }
 .page-jump { display: inline-flex; align-items: center; gap: .45rem; font-weight: 600; }
 .page-jump input { width: 4.5rem; margin-top: 0; text-align: center; min-height: 38px; padding: .35rem .5rem; }
-.pdf-pages { max-height: 75vh; overflow: auto; display: grid; justify-items: center; gap: 1rem; padding: 1rem; background: #e7eee2; border-radius: 12px; border: 1px solid var(--line); }
+.pdf-pages { position: relative; max-height: 75vh; overflow: auto; display: grid; justify-items: center; gap: 1rem; padding: 1rem; background: #e7eee2; border-radius: 12px; border: 1px solid var(--line); }
 .viewer-panel:fullscreen .pdf-pages { max-height: none; height: 100%; }
 .pdf-page-frame { display: grid; justify-items: center; gap: .35rem; }
 .pdf-page-label { font-size: .82rem; font-weight: 600; color: #50655f; }
 .pdf-canvas-wrap { position: relative; display: inline-block; line-height: 0; }
-.pdf-page-frame canvas { display: block; background: white; box-shadow: 0 4px 18px #173e3618; border-radius: 4px; max-width: 100%; height: auto; }
-.pdf-text-layer { position: absolute; inset: 0; overflow: hidden; line-height: 1; text-size-adjust: none; user-select: text; }
+.pdf-page-frame canvas { display: block; background: white; box-shadow: 0 4px 18px #173e3618; border-radius: 4px; max-width: none; }
+.pdf-text-layer { position: absolute; inset: 0; overflow: clip; opacity: 1; line-height: 1; letter-spacing: normal; word-spacing: normal; text-size-adjust: none; forced-color-adjust: none; transform-origin: 0 0; user-select: text; --min-font-size: 1; --total-scale-factor: 1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size)); --min-font-size-inv: calc(1 / var(--min-font-size)); }
 .pdf-text-layer span, .pdf-text-layer br { color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0% 0%; }
+.pdf-text-layer > :not(.markedContent), .pdf-text-layer .markedContent span:not(.markedContent) { z-index: 1; --font-height: 0; font-size: calc(var(--text-scale-factor) * var(--font-height)); --scale-x: 1; --rotate: 0deg; transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv)); }
+.pdf-text-layer .markedContent { display: contents; }
 .pdf-text-layer ::selection { background: rgba(23, 97, 78, 0.25); }
-.pdf-text-layer mark.pdf-match { background: rgba(255, 224, 102, 0.55); color: transparent; padding: 0; border-radius: 2px; }
+.pdf-text-layer mark.pdf-match { background: rgba(255, 224, 102, 0.55); color: transparent; padding: 0; border-radius: 2px; font: inherit; letter-spacing: inherit; }
+.pdf-text-layer mark.pdf-match[data-target-match="true"] { background: rgba(255, 196, 54, 0.72); }
 .markdown-body { max-height: 72vh; overflow: auto; padding: 1.2rem; background: white; border: 1px solid var(--line); border-radius: 12px; }
 .markdown-body h1, .markdown-body h2, .markdown-body h3 { font-family: Georgia, serif; margin-top: 1.2em; margin-bottom: .45em; }
 .markdown-body h1 { font-size: 1.7rem; }

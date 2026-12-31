@@ -37,6 +37,7 @@ export function ExtractedChunksView({
       })
       .catch(err => {
         if (controller.signal.aborted) return;
+        setPage(null);
         if (err instanceof ApiError && err.status === 401) {
           onExpire();
           return;

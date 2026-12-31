@@ -1,29 +1,37 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask, TextLayer } from 'pdfjs-dist';
 import {
-  ApiError, downloadVersionFile, errorText, fetchVersionFileBlob, formatStats, highlightParts, versionLabel,
+  ApiError, computeNextZoomScale, computeSpanHighlightSegments, downloadVersionFile,
+  errorText, fetchVersionFileBlob, formatStats, versionLabel,
   type LibraryItem,
 } from './api.ts';
 import { ExtractedChunksView } from './ExtractedChunksView.tsx';
 
 type ViewerMode = 'original' | 'text';
 
-function applyTextLayerHighlights(container: HTMLElement, query: string) {
+function applyTextLayerHighlights(container: HTMLElement, query: string, snippet?: string) {
   if (!query.trim()) return;
-  for (const span of container.querySelectorAll('span')) {
-    const raw = span.textContent ?? '';
-    if (!raw) continue;
-    const parts = highlightParts(raw, query);
-    if (!parts.some(p => p.match)) continue;
+  const spans = Array.from(container.querySelectorAll('span'));
+  if (!spans.length) return;
+  const segsPerSpan = computeSpanHighlightSegments(
+    spans.map(s => s.textContent ?? ''),
+    query,
+    snippet,
+  );
+  for (let i = 0; i < spans.length; i++) {
+    const segs = segsPerSpan[i];
+    if (!segs || !segs.some(s => s.match)) continue;
+    const span = spans[i];
     span.textContent = '';
-    for (const part of parts) {
-      if (part.match) {
+    for (const seg of segs) {
+      if (seg.match) {
         const mark = document.createElement('mark');
         mark.className = 'pdf-match';
-        mark.textContent = part.text;
+        if (seg.isTarget) mark.dataset.targetMatch = 'true';
+        mark.textContent = seg.text;
         span.appendChild(mark);
       } else {
-        span.appendChild(document.createTextNode(part.text));
+        span.appendChild(document.createTextNode(seg.text));
       }
     }
   }
@@ -35,6 +43,7 @@ export function PdfViewer({
   initialPage,
   query,
   highlightQuery,
+  highlightSnippet,
   onClose,
   onExpire,
 }: {
@@ -43,6 +52,7 @@ export function PdfViewer({
   initialPage?: number;
   query: string;
   highlightQuery?: string;
+  highlightSnippet?: string;
   onClose: () => void;
   onExpire: () => void;
 }) {
@@ -53,6 +63,7 @@ export function PdfViewer({
   const [pageInput, setPageInput] = useState(String(initialPage ?? 1));
   const [zoom, setZoom] = useState(1);
   const [fitWidth, setFitWidth] = useState(true);
+  const [effectiveScale, setEffectiveScale] = useState(1);
   const [containerWidth, setContainerWidth] = useState(0);
   const [loading, setLoading] = useState(true);
   const [downloading, setDownloading] = useState(false);
@@ -68,6 +79,7 @@ export function PdfViewer({
   const textLayerTasks = useRef<Map<number, TextLayer>>(new Map());
   const pdfjsRef = useRef<typeof import('pdfjs-dist') | null>(null);
   const jumpedInitialRef = useRef(false);
+  const pendingScrollRestoreRef = useRef<{ page: number; ratio: number } | null>(null);
 
   useEffect(() => {
     const handleFullscreenChange = () => {
@@ -127,6 +139,8 @@ export function PdfViewer({
         setPageInput(String(startPage));
       } catch (err) {
         if (!active || controller.signal.aborted) return;
+        setPdfDoc(null);
+        setNumPages(0);
         if (err instanceof ApiError && err.status === 401) {
           onExpire();
           return;
@@ -171,23 +185,36 @@ export function PdfViewer({
     setCurrentPage(clamped);
     setPageInput(String(clamped));
     const pageEl = pageRefs.current.get(clamped);
-    const firstMatch = pageEl?.querySelector('mark.pdf-match');
-    if (firstMatch) {
-      firstMatch.scrollIntoView({ block: 'center', behavior });
+    const targetMatch = pageEl?.querySelector('mark[data-target-match="true"]')
+      ?? pageEl?.querySelector('mark.pdf-match');
+    if (targetMatch) {
+      targetMatch.scrollIntoView({ block: 'center', behavior });
     } else if (pageEl) {
       pageEl.scrollIntoView({ block: 'start', behavior });
     }
   }, [numPages]);
 
+  const captureScrollAnchor = useCallback(() => {
+    const scrollEl = scrollRef.current;
+    const pageEl = pageRefs.current.get(currentPage);
+    if (!scrollEl || !pageEl || pageEl.offsetHeight <= 0) return;
+    const pageTopInScroll = pageEl.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top + scrollEl.scrollTop;
+    const viewCenter = scrollEl.scrollTop + scrollEl.clientHeight / 2;
+    const ratio = (viewCenter - pageTopInScroll) / pageEl.offsetHeight;
+    pendingScrollRestoreRef.current = { page: currentPage, ratio };
+  }, [currentPage]);
+
   useEffect(() => {
     if (!pdfDoc || mode !== 'original') return;
     let cancelled = false;
     const activeHighlight = highlightQuery ?? '';
+    const activeSnippet = highlightSnippet;
 
     async function renderAllPages() {
       const pdfjs = pdfjsRef.current ?? await import('pdfjs-dist');
       pdfjsRef.current = pdfjs;
       const dpr = window.devicePixelRatio || 1;
+      let latestEffectiveScale = zoom;
       for (let pageNum = 1; pageNum <= pdfDoc!.numPages; pageNum++) {
         if (cancelled) return;
         const canvas = canvasRefs.current.get(pageNum);
@@ -211,6 +238,9 @@ export function PdfViewer({
         const baseViewport = page.getViewport({ scale: 1 });
         const availableWidth = Math.max(240, (containerWidth || 720) - 32);
         const scale = fitWidth ? availableWidth / baseViewport.width : zoom;
+        if (pageNum === currentPage || pageNum === 1) {
+          latestEffectiveScale = scale;
+        }
         const viewport = page.getViewport({ scale });
 
         canvas.width = Math.max(1, Math.floor(viewport.width * dpr));
@@ -240,6 +270,7 @@ export function PdfViewer({
         textLayerDiv.style.width = `${viewport.width}px`;
         textLayerDiv.style.height = `${viewport.height}px`;
         textLayerDiv.style.setProperty('--scale-factor', String(viewport.scale));
+        textLayerDiv.style.setProperty('--total-scale-factor', String(viewport.scale));
 
         const textLayer = new pdfjs.TextLayer({
           textContentSource: page.streamTextContent(),
@@ -250,7 +281,7 @@ export function PdfViewer({
         try {
           await textLayer.render();
           if (!cancelled && activeHighlight) {
-            applyTextLayerHighlights(textLayerDiv, activeHighlight);
+            applyTextLayerHighlights(textLayerDiv, activeHighlight, activeSnippet);
           }
         } catch (err) {
           const isCancelled = err instanceof Error && err.name === 'AbortException';
@@ -263,10 +294,26 @@ export function PdfViewer({
           }
         }
       }
+      if (!cancelled) {
+        setEffectiveScale(Number(latestEffectiveScale.toFixed(2)));
+      }
     }
 
     void renderAllPages().then(() => {
-      if (!cancelled && !jumpedInitialRef.current && initialPage && initialPage >= 1 && initialPage <= pdfDoc.numPages) {
+      if (cancelled) return;
+      const restore = pendingScrollRestoreRef.current;
+      if (restore) {
+        pendingScrollRestoreRef.current = null;
+        const scrollEl = scrollRef.current;
+        const pageEl = pageRefs.current.get(restore.page);
+        if (scrollEl && pageEl) {
+          const pageTopInScroll = pageEl.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top + scrollEl.scrollTop;
+          const targetCenter = pageTopInScroll + restore.ratio * pageEl.offsetHeight;
+          scrollEl.scrollTop = Math.max(0, targetCenter - scrollEl.clientHeight / 2);
+          setCurrentPage(restore.page);
+          setPageInput(String(restore.page));
+        }
+      } else if (!jumpedInitialRef.current && initialPage && initialPage >= 1 && initialPage <= pdfDoc.numPages) {
         jumpedInitialRef.current = true;
         scrollToOccurrenceOrPage(initialPage, 'smooth');
       }
@@ -285,14 +332,14 @@ export function PdfViewer({
       }
       textLayerTasks.current.clear();
     };
-  }, [pdfDoc, mode, zoom, fitWidth, containerWidth, initialPage, highlightQuery, scrollToOccurrenceOrPage]);
+  }, [pdfDoc, mode, zoom, fitWidth, containerWidth, initialPage, highlightQuery, highlightSnippet, scrollToOccurrenceOrPage]);
 
   useEffect(() => {
     if (!pdfDoc || !initialPage || mode !== 'original') return;
     if (jumpedInitialRef.current && initialPage >= 1 && initialPage <= pdfDoc.numPages) {
       scrollToOccurrenceOrPage(initialPage, 'smooth');
     }
-  }, [initialPage, highlightQuery, pdfDoc, mode, scrollToOccurrenceOrPage]);
+  }, [initialPage, highlightQuery, highlightSnippet, pdfDoc, mode, scrollToOccurrenceOrPage]);
 
   useEffect(() => {
     const root = scrollRef.current;
@@ -442,7 +489,12 @@ export function PdfViewer({
               className="secondary"
               aria-label="Diminuir zoom"
               disabled={!numPages}
-              onClick={() => { setFitWidth(false); setZoom(z => Math.max(0.5, Number((z - 0.25).toFixed(2)))); }}
+              onClick={() => {
+                captureScrollAnchor();
+                const next = computeNextZoomScale(fitWidth ? effectiveScale : zoom, 'out');
+                setFitWidth(false);
+                setZoom(next);
+              }}
             >
               -
             </button>
@@ -450,7 +502,11 @@ export function PdfViewer({
               type="button"
               className="secondary"
               disabled={!numPages}
-              onClick={() => { setFitWidth(false); setZoom(1); }}
+              onClick={() => {
+                captureScrollAnchor();
+                setFitWidth(false);
+                setZoom(1);
+              }}
             >
               100%
             </button>
@@ -459,7 +515,12 @@ export function PdfViewer({
               className="secondary"
               aria-label="Aumentar zoom"
               disabled={!numPages}
-              onClick={() => { setFitWidth(false); setZoom(z => Math.min(3, Number((z + 0.25).toFixed(2)))); }}
+              onClick={() => {
+                captureScrollAnchor();
+                const next = computeNextZoomScale(fitWidth ? effectiveScale : zoom, 'in');
+                setFitWidth(false);
+                setZoom(next);
+              }}
             >
               +
             </button>
@@ -468,7 +529,10 @@ export function PdfViewer({
               className={fitWidth ? '' : 'secondary'}
               aria-pressed={fitWidth}
               disabled={!numPages}
-              onClick={() => setFitWidth(true)}
+              onClick={() => {
+                captureScrollAnchor();
+                setFitWidth(true);
+              }}
             >
               Ajustar à largura
             </button>

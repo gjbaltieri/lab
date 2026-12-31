@@ -243,8 +243,10 @@ class Materials:
                 raise NotReady
             file_path = self.storage / str(version_id)
             if file_path.is_file():
-                data = file_path.read_bytes() if read_content else b""
-                return row["name"], row["media_type"], data
+                data = file_path.read_bytes()
+                if row["content_hash"] != "demo-v1" and hashlib.sha256(data).hexdigest() != row["content_hash"]:
+                    raise Missing
+                return row["name"], row["media_type"], data if read_content else b""
             if row["media_type"] == "text/markdown" and row["content_hash"] == "demo-v1":
                 chunks = conn.execute("""
                     SELECT page_or_section, content

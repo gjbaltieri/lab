@@ -212,14 +212,11 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function findNormalizedMatches(text: string, query: string): Array<{ start: number; end: number }> {
-  if (!text) return [];
-  const rawTerms = query.trim().split(/\s+/).map(stripDiacritics).filter(Boolean);
-  if (!rawTerms.length) return [];
-
-  const uniqueTerms = Array.from(new Set(rawTerms)).sort((a, b) => b.length - a.length);
-  const pattern = new RegExp(uniqueTerms.map(escapeRegExp).join('|'), 'g');
-
+function buildNormalizedIndexMap(text: string): {
+  normText: string;
+  origStarts: number[];
+  origEnds: number[];
+} {
   const normChars: string[] = [];
   const origStarts: number[] = [];
   const origEnds: number[] = [];
@@ -231,8 +228,9 @@ function findNormalizedMatches(text: string, query: string): Array<{ start: numb
     if (!stripped) {
       if (origEnds.length > 0) origEnds[origEnds.length - 1] = i + chLen;
     } else {
-      for (const sc of stripped) {
-        normChars.push(sc);
+      // Mapeia cada unidade UTF-16 de `stripped` para manter alinhamento exato com `RegExp.matchAll`.
+      for (let k = 0; k < stripped.length; k++) {
+        normChars.push(stripped[k]);
         origStarts.push(i);
         origEnds.push(i + chLen);
       }
@@ -240,7 +238,18 @@ function findNormalizedMatches(text: string, query: string): Array<{ start: numb
     i += chLen;
   }
 
-  const normText = normChars.join('');
+  return { normText: normChars.join(''), origStarts, origEnds };
+}
+
+export function findNormalizedMatches(text: string, query: string): Array<{ start: number; end: number }> {
+  if (!text) return [];
+  const rawTerms = query.trim().split(/\s+/).map(stripDiacritics).filter(Boolean);
+  if (!rawTerms.length) return [];
+
+  const uniqueTerms = Array.from(new Set(rawTerms)).sort((a, b) => b.length - a.length);
+  const pattern = new RegExp(uniqueTerms.map(escapeRegExp).join('|'), 'g');
+
+  const { normText, origStarts, origEnds } = buildNormalizedIndexMap(text);
   const ranges: Array<{ start: number; end: number }> = [];
   for (const m of normText.matchAll(pattern)) {
     const normStart = m.index ?? 0;
@@ -347,4 +356,152 @@ export function safeMarkdownUrl(url: string): string {
     return '';
   }
   return '';
+}
+
+export function findExactReadyVersion(
+  items: LibraryItem[],
+  source: Pick<Material, 'materialId' | 'versionId'>,
+): LibraryItem | undefined {
+  return items.find(
+    m => m.materialId === source.materialId && m.versionId === source.versionId && m.status === 'READY',
+  );
+}
+
+export function isVersionReadyInLibrary(
+  items: LibraryItem[],
+  source: Pick<Material, 'materialId' | 'versionId'>,
+): boolean {
+  return Boolean(findExactReadyVersion(items, source));
+}
+
+export function computeNextZoomScale(
+  currentEffectiveScale: number,
+  direction: 'in' | 'out',
+  step = 0.25,
+  min = 0.5,
+  max = 3.0,
+): number {
+  const base = Number.isFinite(currentEffectiveScale) && currentEffectiveScale > 0 ? currentEffectiveScale : 1;
+  const raw = direction === 'in' ? base + step : base - step;
+  return Math.min(max, Math.max(min, Number(raw.toFixed(2))));
+}
+
+function collapseNormalizedWithMap(text: string): {
+  collapsed: string;
+  origStarts: number[];
+  origEnds: number[];
+} {
+  const { normText, origStarts, origEnds } = buildNormalizedIndexMap(text);
+  const chars: string[] = [];
+  const starts: number[] = [];
+  const ends: number[] = [];
+  let inSpace = false;
+
+  for (let i = 0; i < normText.length; i++) {
+    const ch = normText[i];
+    if (/\s/.test(ch)) {
+      if (!inSpace && chars.length > 0) {
+        chars.push(' ');
+        starts.push(origStarts[i]);
+        ends.push(origEnds[i]);
+        inSpace = true;
+      }
+    } else {
+      chars.push(ch);
+      starts.push(origStarts[i]);
+      ends.push(origEnds[i]);
+      inSpace = false;
+    }
+  }
+  if (chars.length > 0 && chars[chars.length - 1] === ' ') {
+    chars.pop();
+    starts.pop();
+    ends.pop();
+  }
+  return { collapsed: chars.join(''), origStarts: starts, origEnds: ends };
+}
+
+export function findTargetMatchRange(
+  fullPageText: string,
+  query: string,
+  snippet?: string,
+): { ranges: Array<{ start: number; end: number }>; targetRange: { start: number; end: number } | null } {
+  const ranges = findNormalizedMatches(fullPageText, query);
+  if (!ranges.length) return { ranges: [], targetRange: null };
+
+  if (snippet && snippet.trim()) {
+    const pageNorm = collapseNormalizedWithMap(fullPageText);
+    const snipNorm = collapseNormalizedWithMap(snippet).collapsed;
+    if (snipNorm) {
+      let snipIdx = pageNorm.collapsed.indexOf(snipNorm);
+      let snipLen = snipNorm.length;
+      if (snipIdx === -1 && snipNorm.length > 48) {
+        const prefix = snipNorm.slice(0, 48).trim();
+        snipIdx = pageNorm.collapsed.indexOf(prefix);
+        snipLen = prefix.length;
+      }
+      if (snipIdx !== -1) {
+        const origSnipStart = pageNorm.origStarts[snipIdx];
+        const origSnipEnd = pageNorm.origEnds[snipIdx + snipLen - 1];
+        const inside = ranges.find(r => r.start >= origSnipStart && r.end <= origSnipEnd)
+          ?? ranges.find(r => r.end > origSnipStart && r.start < origSnipEnd);
+        if (inside) return { ranges, targetRange: inside };
+      }
+    }
+  }
+
+  return { ranges, targetRange: ranges[0] };
+}
+
+export interface SpanHighlightSegment {
+  text: string;
+  match: boolean;
+  isTarget: boolean;
+}
+
+export function computeSpanHighlightSegments(
+  spanTexts: string[],
+  query: string,
+  snippet?: string,
+): SpanHighlightSegment[][] {
+  const fullPageText = spanTexts.join('');
+  const { ranges, targetRange } = findTargetMatchRange(fullPageText, query, snippet);
+  if (!ranges.length) {
+    return spanTexts.map(text => (text ? [{ text, match: false, isTarget: false }] : []));
+  }
+
+  const result: SpanHighlightSegment[][] = [];
+  let cursor = 0;
+
+  for (const spanText of spanTexts) {
+    const spanStart = cursor;
+    const spanEnd = cursor + spanText.length;
+    cursor = spanEnd;
+    if (!spanText) {
+      result.push([]);
+      continue;
+    }
+
+    const segs: SpanHighlightSegment[] = [];
+    let pos = spanStart;
+
+    for (const r of ranges) {
+      if (r.end <= spanStart || r.start >= spanEnd) continue;
+      const overlapStart = Math.max(spanStart, r.start);
+      const overlapEnd = Math.min(spanEnd, r.end);
+      if (overlapStart > pos) {
+        segs.push({ text: spanText.slice(pos - spanStart, overlapStart - spanStart), match: false, isTarget: false });
+      }
+      const isTarget = Boolean(targetRange && r.start === targetRange.start && r.end === targetRange.end);
+      segs.push({ text: spanText.slice(overlapStart - spanStart, overlapEnd - spanStart), match: true, isTarget });
+      pos = overlapEnd;
+    }
+
+    if (pos < spanEnd) {
+      segs.push({ text: spanText.slice(pos - spanStart), match: false, isTarget: false });
+    }
+    result.push(segs);
+  }
+
+  return result;
 }

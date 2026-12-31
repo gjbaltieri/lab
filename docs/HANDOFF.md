@@ -543,3 +543,29 @@ Implementação da **T-007.1 — Experiência de leitura e exploração de mater
 - **Cards de resultado (`api.ts`, `Materials.tsx`):** adicionada `centerExcerpt()` para centralizar a prévia na ocorrência pesquisada com `<mark>` e exibir `{documento} · Versão N · {página/seção}` no cabeçalho (sem UUIDs), mantendo `Abrir trecho` para expandir contexto.
 - **Camada de texto no PDF (`PdfViewer.tsx`, `style.css`):** renderização da `TextLayer` do `pdfjs-dist` alinhada sobre cada `<canvas>`, destaque de termos com `<mark class="pdf-match">` e rolagem automática até a ocorrência ao abrir pela referência da busca.
 - **Verificações após a última edição:** `npm --prefix apps/web run typecheck` (exit `0`), `npm --prefix apps/web test` (**16/16**), `npm --prefix apps/web run build` (exit `0`), e validação real no navegador em `http://127.0.0.1:18150/` confirmando prévia centralizada (`…`) e `mark.pdf-match` visível na área útil da página 2 (`insideViewport: true`, `insidePagesContainer: true`).
+
+## 31/12/2026 — T-007.1 — Gemini / Antigravity — resposta à revisão 3d607dd
+
+Correções para todos os bloqueantes (`B1`–`B5`) e os três apontamentos importantes (zoom/posição, Unicode UTF-16 e integridade de legados) da [revisão independente 3d607dd](https://github.com/gjbaltieri/lab/blob/3d607dd/docs/reviews/T-007.1-independent-review.md) na branch `gemini/t-007-1-reading-ux` (`T-007.1` permanece `IN_REVIEW`, sem merge em `main` e sem iniciar `T-008`).
+
+### Correções e testes de regressão adicionados
+- **B1 — Limpeza imediata de leitor e conteúdo obsoleto (`Materials.tsx`, `MarkdownViewer.tsx`, `PdfViewer.tsx`, `ExtractedChunksView.tsx`, `api.ts`):** `applyLibraryItems` fecha o leitor e limpa resultados quando a versão ativa sai do catálogo `READY`; falhas `403`/`404`/`503` (ou qualquer erro ao buscar `/file` ou `/chunks`) descartam imediatamente conteúdo previamente carregado.
+- **B2 — Abertura exata do `versionId` do resultado (`Materials.tsx`, `api.ts`):** `openViewerForHit` exige `materialId` + `versionId` exatos (`findExactReadyVersion`), recarrega a biblioteca caso desatualizada e exibe erro se a versão não estiver mais disponível, sem abrir outra versão.
+- **B3 & Importante #1/#2 — Alinhamento de glifos no PDF.js, ocorrência exata, zoom e Unicode (`PdfViewer.tsx`, `style.css`, `api.ts`, `api.test.ts`):**
+  - `.pdf-text-layer` configurada com `--total-scale-factor`, `--min-font-size` e regras exatas da `.textLayer` do `pdfjs-dist` v5; `.pdf-page-frame canvas` usa `max-width: none` dentro de `.pdf-pages` com `overflow: auto`.
+  - `computeSpanHighlightSegments` concatena spans da página (suportando palavras divididas) e usa `highlightSnippet` para marcar `data-target-match="true"` na ocorrência do resultado clicado.
+  - Zoom `+`/`-` parte da `effectiveScale` no modo `Ajustar à largura` e preserva a página ativa via ancoragem pelo centro da viewport (`captureScrollAnchor`).
+  - `buildNormalizedIndexMap` mapeia índices UTF-16 exatos para emojis/surrogates e acentos NFD (`'📚 revisão'` destaca `'revisão'`).
+- **B4 & Importante #3 — Isolamento de falhas legadas e verificação de hash (`004_reconcile_isolation.sql`, `jobs.py`, `materials.py`, `test_reading_ux.py`):**
+  - `reconcile()` isola falhas por versão com `reconcile_attempts` e backoff exponencial (`reconcile_retry_at`), garantindo progresso das versões íntegras seguintes.
+  - `_reconcile_legacy_version()` recusa atribuição ambígua quando há trechos `(page_or_section, content)` duplicados ou divergência de contagem; `version_file()` valida `sha256 == content_hash` antes de entregar o arquivo (`404` se divergir).
+- **B5 — Suíte oficial Chrome (`tests/e2e/browser.mjs`):** seletores atualizados para `.result-head`, `.document small:not(.stats)` (sem UUIDs) e versão amigável (`Versão 1` → `Versão 2`), mantendo todas as verificações de HTML inerte e adicionando checagem do leitor PDF (`<canvas>` + `.pdf-text-layer mark.pdf-match`).
+
+### Evidências após a última edição
+- `contracts/Test-Contracts.ps1`: exit `0` (`27` operações HTTP, `5` exemplos RabbitMQ; aviso de validação parcial em PowerShell < 7.5).
+- `node --test services/study/tests/study.test.ts`: **8/8** passaram.
+- `npm --prefix apps/web run typecheck` e `npm --prefix apps/web test`: exit `0` (**20/20** passaram).
+- `python -m unittest discover -s tests -v` (`services/knowledge`): **55/55** passaram.
+- Integração real em PostgreSQL 16.16 e RabbitMQ (`recovery.py`, `materials.py`, `quotas.py`): todos passaram.
+- Suíte oficial Chrome (`tests/e2e/browser.mjs`): `CT-16 T-007 OK`.
+- Validação visual dedicada em Chrome (`http://localhost:18150/`, `clorofila_multi.pdf`): `mark.pdf-match` escalou proporcionalmente (`79.22 × 25 px` → `97.56 × 30 px`) acompanhando `<canvas>` (`661 × 855.41 px` → `813.95 × 1053.36 px`) e manteve página `2` ativa após zoom `+`.

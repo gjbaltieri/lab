@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ApiError, centerExcerpt, downloadVersionFile, errorText, followVersion, formatStats,
-  getChunkContext, getCollectionLibrary, locationLabel, post, request, upload, versionLabel,
+  ApiError, centerExcerpt, downloadVersionFile, errorText, findExactReadyVersion, followVersion,
+  formatStats, getChunkContext, getCollectionLibrary, isVersionReadyInLibrary, locationLabel,
+  post, request, upload, versionLabel,
   type ChunkContext, type Collection, type Hit, type LibraryItem, type Material,
 } from './api.ts';
 import { HighlightedText } from './HighlightedText.tsx';
@@ -61,7 +62,12 @@ export function Materials({ collection, expire }: { collection: Collection; expi
   const [context, setContext] = useState<ChunkContext>();
   const [openingChunkId, setOpeningChunkId] = useState('');
   const [downloadingId, setDownloadingId] = useState('');
-  const [viewer, setViewer] = useState<{ item: LibraryItem; initialPage?: number; highlightQuery?: string } | null>(null);
+  const [viewer, setViewer] = useState<{
+    item: LibraryItem;
+    initialPage?: number;
+    highlightQuery?: string;
+    highlightSnippet?: string;
+  } | null>(null);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -102,21 +108,32 @@ export function Materials({ collection, expire }: { collection: Collection; expi
     }
   }, [failed]);
 
+  const applyLibraryItems = useCallback((nextItems: LibraryItem[], clearSearchOnStale = false) => {
+    setItems(nextItems);
+    setViewer(current => {
+      if (current && !isVersionReadyInLibrary(nextItems, current.item)) {
+        if (clearSearchOnStale) clearResults();
+        return null;
+      }
+      return current;
+    });
+  }, [clearResults]);
+
   const refresh = useCallback(() => run('Atualizando materiais…', async signal => {
     clearResults();
     setDeleting('');
     const library = await getCollectionLibrary(base, signal);
-    if (!signal.aborted) setItems(library.items);
-  }), [run, base, clearResults]);
+    if (!signal.aborted) applyLibraryItems(library.items);
+  }), [run, base, clearResults, applyLibraryItems]);
 
   const silentReloadLibrary = useCallback(async () => {
     try {
       const library = await getCollectionLibrary(base);
-      setItems(library.items);
+      applyLibraryItems(library.items, true);
     } catch (err) {
       failed(err);
     }
-  }, [base, failed]);
+  }, [base, failed, applyLibraryItems]);
 
   useEffect(() => {
     void refresh();
@@ -137,7 +154,7 @@ export function Materials({ collection, expire }: { collection: Collection; expi
       // O mesmo conteúdo pode apontar para uma versão anterior.
       const library = await getCollectionLibrary(base, signal);
       if (signal.aborted) return;
-      setItems(library.items);
+      applyLibraryItems(library.items);
       if (!library.items.some(current => current.versionId === item.versionId)) {
         setNotice('Este conteúdo já existe em uma versão anterior. A versão atual foi mantida.');
       } else if (items.some(old => old.versionId === item.versionId)) {
@@ -206,11 +223,30 @@ export function Materials({ collection, expire }: { collection: Collection; expi
     }
   }
 
-  function openViewerForHit(hit: Hit) {
-    const material = items.find(m => m.materialId === hit.source.materialId);
-    if (!material) return;
+  async function openViewerForHit(hit: Hit) {
+    setError('');
+    let exact = findExactReadyVersion(items, hit.source);
+    if (!exact) {
+      try {
+        const library = await getCollectionLibrary(base);
+        applyLibraryItems(library.items);
+        exact = findExactReadyVersion(library.items, hit.source);
+      } catch (err) {
+        failed(err);
+        return;
+      }
+    }
+    if (!exact) {
+      setError('A versão referenciada não está mais disponível.');
+      return;
+    }
     const initialPage = 'page' in hit.location ? hit.location.page : undefined;
-    setViewer({ item: material, initialPage, highlightQuery: submittedQuery });
+    setViewer({
+      item: exact,
+      initialPage,
+      highlightQuery: submittedQuery,
+      highlightSnippet: hit.text,
+    });
   }
 
   return (
@@ -263,6 +299,7 @@ export function Materials({ collection, expire }: { collection: Collection; expi
             initialPage={viewer.initialPage}
             query={submittedQuery}
             highlightQuery={viewer.highlightQuery}
+            highlightSnippet={viewer.highlightSnippet}
             onClose={() => setViewer(null)}
             onExpire={expire}
           />
@@ -345,7 +382,7 @@ export function Materials({ collection, expire }: { collection: Collection; expi
                     <button
                       type="button"
                       className="secondary"
-                      onClick={() => openViewerForHit(result)}
+                      onClick={() => void openViewerForHit(result)}
                     >
                       {'page' in result.location
                         ? `Abrir na página ${result.location.page}`

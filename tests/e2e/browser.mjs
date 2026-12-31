@@ -111,24 +111,26 @@ try {
   await fill('query', 'floresce');
   await click('Pesquisar');
   const plainText = () => check(`
-    document.querySelector('.result strong')?.textContent === ${JSON.stringify(filename)} &&
-    document.querySelector('.reference')?.textContent.includes(${JSON.stringify(heading)}) &&
+    document.querySelector('.result-head')?.textContent.includes(${JSON.stringify(filename)}) &&
+    document.querySelector('.result-head')?.textContent.includes(${JSON.stringify(heading)}) &&
     document.querySelector('.excerpt')?.textContent.includes(${JSON.stringify(excerpt)}) &&
     !document.querySelector('[data-gaplab]')`, 'nome, seção e trecho renderizados como texto');
   await plainText();
   await click('Abrir trecho');
   await visible('Fechar trecho');
   await plainText();
-  const identifiers = '[...document.querySelectorAll(".document details small")].map(n => n.textContent)';
-  const { result } = await call('Runtime.evaluate', { expression: identifiers, returnByValue: true });
-  const [material, version] = result.value;
-  if (!material || !version) throw Error('Identificadores ausentes na versão inicial');
+  const docVersions = '[...document.querySelectorAll(".document small:not(.stats)")].map(n => n.textContent)';
+  const { result } = await call('Runtime.evaluate', { expression: docVersions, returnByValue: true });
+  const [v1Label] = result.value;
+  if (!v1Label || !v1Label.includes('Versão 1')) throw Error('Versão amigável ausente na versão inicial');
+  await check('!/[0-9a-f]{8}-[0-9a-f]{4}-/i.test(document.querySelector(".document")?.textContent || "")', 'sem UUID exposto no card');
   await selectFile(filename, '# Cerrado\nVegetação adaptada à estiagem.');
   await click('Enviar material');
   await check(`(() => {
-    const ids = ${identifiers};
-    return ids.length === 2 && ids[0] === ${JSON.stringify(material)}
-      && ids[1] !== ${JSON.stringify(version)} && !!document.querySelector('.document .READY');
+    const labels = ${docVersions};
+    return document.querySelectorAll('.document').length === 1
+      && labels.some(t => t.includes('Versão 2'))
+      && !!document.querySelector('.document .READY');
   })()`, 'nova versão pronta no mesmo material');
   await fill('query', 'estiagem');
   await click('Pesquisar');
@@ -145,6 +147,9 @@ try {
   await click('Pesquisar');
   await visible('Página 1');
   await visible('Clorofila vegetal');
+  await click('Abrir na página 1');
+  await check('document.querySelectorAll(".pdf-page-frame canvas").length >= 1 && !!document.querySelector(".pdf-text-layer mark.pdf-match")', 'leitor PDF original com camada de texto e destaque');
+  await click('Fechar leitor');
   await selectFile('invalido.pdf', '%PDF-1.4 corrompido');
   await click('Enviar material');
   await visible('Arquivo inválido');

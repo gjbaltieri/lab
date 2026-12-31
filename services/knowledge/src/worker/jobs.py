@@ -5,7 +5,6 @@ import json
 import re
 import subprocess
 import time
-from collections import deque
 from datetime import datetime
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -158,19 +157,23 @@ def process(conn, storage, msg):
         return complete(conn, msg, run_id, attempts, result, error)
 
 
+class _LegacyReconcileError(Exception):
+    pass
+
+
 def _reconcile_legacy_version(conn, storage: Path, vid, media_type: str, content_hash: str) -> None:
     file_path = storage / str(vid)
     if not file_path.is_file():
-        return
+        raise _LegacyReconcileError("MISSING_FILE")
     with file_path.open("rb") as original:
         data = original.read(MAX_BYTES + 1)
     if hashlib.sha256(data).hexdigest() != content_hash:
-        return
+        raise _LegacyReconcileError("HASH_MISMATCH")
     kind = "PDF" if media_type == "application/pdf" else "MARKDOWN"
     try:
         result = isolated_extract(data, kind)
-    except (InvalidDocument, OSError, subprocess.SubprocessError, ValueError):
-        return
+    except (InvalidDocument, OSError, subprocess.SubprocessError, ValueError) as exc:
+        raise _LegacyReconcileError("EXTRACTION_FAILED") from exc
     with conn.transaction():
         ver = conn.execute(
             "SELECT status FROM material_versions WHERE id=%s FOR UPDATE",
@@ -184,18 +187,22 @@ def _reconcile_legacy_version(conn, storage: Path, vid, media_type: str, content
         ).fetchall()
         if not existing or all(row[3] is not None for row in existing):
             return
-        buckets: dict[tuple[str, str], deque] = {}
+        if len(existing) != len(result["chunks"]):
+            raise _LegacyReconcileError("CHUNK_COUNT_MISMATCH")
+        existing_map: dict[tuple[str, str], UUID] = {}
         for cid, page_or_section, content, _ in existing:
-            buckets.setdefault((page_or_section, content), deque()).append(cid)
+            key = (page_or_section, content)
+            if key in existing_map:
+                raise _LegacyReconcileError("AMBIGUOUS_DUPLICATE_CHUNKS")
+            existing_map[key] = cid
+        seen_extracted: set[tuple[str, str]] = set()
         updates = []
         for idx, (loc, content) in enumerate(result["chunks"]):
             key = (str(next(iter(loc.values()))), content)
-            queue = buckets.get(key)
-            if not queue:
-                return
-            updates.append((idx, queue.popleft()))
-        if len(updates) != len(existing):
-            return
+            if key in seen_extracted or key not in existing_map:
+                raise _LegacyReconcileError("AMBIGUOUS_OR_MISMATCHED_CHUNKS")
+            seen_extracted.add(key)
+            updates.append((idx, existing_map[key]))
         with conn.cursor() as cur:
             cur.executemany(
                 "UPDATE chunks SET chunk_index=%s WHERE id=%s",
@@ -238,17 +245,31 @@ def reconcile(conn, storage: Path):
         JOIN materials m ON m.id = v.material_id
         WHERE v.status = 'READY'
           AND m.status NOT IN ('DELETING', 'DELETED')
+          AND (v.reconcile_retry_at IS NULL OR v.reconcile_retry_at <= NOW())
           AND EXISTS (
               SELECT 1 FROM chunks c
               WHERE c.version_id = v.id AND c.chunk_index IS NULL
           )
-        ORDER BY v.created_at, v.id
+        ORDER BY v.reconcile_attempts ASC, v.created_at ASC
         LIMIT 5
     """).fetchall()
     for vid, media_type, content_hash in legacy_rows:
         if content_hash == "demo-v1" and not (storage / str(vid)).is_file():
             continue
-        _reconcile_legacy_version(conn, storage, vid, media_type, content_hash)
+        try:
+            _reconcile_legacy_version(conn, storage, vid, media_type, content_hash)
+        except (_LegacyReconcileError, OSError, subprocess.SubprocessError, ValueError):
+            conn.execute(
+                """
+                UPDATE material_versions
+                SET reconcile_attempts = reconcile_attempts + 1,
+                    reconcile_retry_at = NOW() + make_interval(
+                        secs => LEAST(3600, 30 * POWER(2, LEAST(reconcile_attempts, 7))::int)
+                    )
+                WHERE id = %s
+                """,
+                (vid,),
+            )
 
     # Uma entrega pode ter sido confirmada por outra instância enquanto a reserva
     # estava válida. Após timeout republicar o mesmo identificador, sem novo efeito.

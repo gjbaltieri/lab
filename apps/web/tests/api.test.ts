@@ -4,6 +4,8 @@ import { setImmediate } from 'node:timers/promises';
 import {
   ApiError, request, followVersion, upload, locationLabel, retryDelay,
   highlightParts, centerExcerpt, formatStats, versionLabel, safeMarkdownUrl,
+  computeNextZoomScale, computeSpanHighlightSegments, findExactReadyVersion,
+  isVersionReadyInLibrary, type LibraryItem,
 } from '../src/api.ts';
 
 const pending = {
@@ -177,4 +179,72 @@ test('centerExcerpt centraliza trecho ao redor da ocorrência, ignora acentos e 
   assert.ok(noMatch.startsWith('Introdução longa'));
 
   assert.equal(centerExcerpt('Texto curto.', 'curto', 340), 'Texto curto.');
+});
+
+test('highlightParts preserva alinhamento UTF-16 com emojis surrogate e acentos NFD decompostos', () => {
+  const emojiText = '📚 revisão';
+  const emojiParts = highlightParts(emojiText, 'revisão');
+  assert.deepEqual(emojiParts, [
+    { text: '📚 ', match: false },
+    { text: 'revisão', match: true },
+  ]);
+  assert.equal(emojiParts.map(p => p.text).join(''), emojiText);
+
+  const nfdText = 'Plano de revisa\u0303o em 📚 educac\u0327a\u0303o';
+  const nfdParts = highlightParts(nfdText, 'revisao educacao');
+  assert.deepEqual(
+    nfdParts.filter(p => p.match).map(p => p.text),
+    ['revisa\u0303o', 'educac\u0327a\u0303o'],
+  );
+  assert.equal(nfdParts.map(p => p.text).join(''), nfdText);
+});
+
+test('computeNextZoomScale incrementa a partir da escala efetiva em modo fit até 3.0', () => {
+  assert.equal(computeNextZoomScale(1.52, 'in'), 1.77);
+  assert.equal(computeNextZoomScale(0.85, 'in'), 1.1);
+  assert.equal(computeNextZoomScale(2.9, 'in'), 3.0);
+  assert.equal(computeNextZoomScale(0.6, 'out'), 0.5);
+});
+
+test('computeSpanHighlightSegments destaca palavras quebradas entre spans e marca exatamente a ocorrência do snippet', () => {
+  const spans = [
+    'Clorofila inicial na folha. ',
+    'Texto intermediário longo. ',
+    'Clo',
+    'rofila final no caule.',
+  ];
+  const segs = computeSpanHighlightSegments(spans, 'clorofila', 'Clorofila final no caule.');
+
+  assert.deepEqual(segs[0], [
+    { text: 'Clorofila', match: true, isTarget: false },
+    { text: ' inicial na folha. ', match: false, isTarget: false },
+  ]);
+  assert.deepEqual(segs[2], [
+    { text: 'Clo', match: true, isTarget: true },
+  ]);
+  assert.deepEqual(segs[3], [
+    { text: 'rofila', match: true, isTarget: true },
+    { text: ' final no caule.', match: false, isTarget: false },
+  ]);
+});
+
+test('findExactReadyVersion e isVersionReadyInLibrary exigem materialId, versionId exato e status READY', () => {
+  const baseItem: LibraryItem = {
+    materialId: 'm1',
+    versionId: 'v2',
+    name: 'Guia.pdf',
+    status: 'READY',
+    coverage: 'FULL',
+    pagesWithoutText: [],
+    versionNumber: 2,
+    createdAt: '2026-04-10T10:00:00Z',
+    mediaType: 'application/pdf',
+    stats: { pageCount: 3, wordCount: 100, chunkCount: 4 },
+    topTerms: ['guia'],
+  };
+
+  assert.equal(findExactReadyVersion([baseItem], { materialId: 'm1', versionId: 'v1' }), undefined);
+  assert.equal(isVersionReadyInLibrary([baseItem], { materialId: 'm1', versionId: 'v1' }), false);
+  assert.equal(findExactReadyVersion([baseItem], { materialId: 'm1', versionId: 'v2' }), baseItem);
+  assert.equal(isVersionReadyInLibrary([{ ...baseItem, status: 'PROCESSING' }], { materialId: 'm1', versionId: 'v2' }), false);
 });
