@@ -519,3 +519,63 @@ Gustavo aceitou a `T-007` e autorizou o merge na `main`, a atualização documen
 - **Integração realizada:** merge de `codex/t-007-materials` (`8edd3468d4bcd97e8c87587325ffabb9225edd98`) e `gemini/t-007-final-review` (`8c36556cb3937277ea19a17dee5e7029c16fd5f4`) na `main`, preservando os registros do Codex e do Antigravity (incluindo a referência à revisão anterior `61add4b`).
 - **Documentação atualizada:** [TASKS.md](TASKS.md) (`T-007` = `DONE`, `T-008` mantida em `TODO` e sugestões `T007-S1`..`T007-S8` preservadas), [CHANGELOG.md](CHANGELOG.md) (seção `0.6`) e este [HANDOFF.md](HANDOFF.md).
 - **Orçamento e escopo:** orçamento R$ 0 preservado; `T-008` não iniciada.
+
+## 31/12/2026 — T-007.1 — Gemini / Antigravity — entrega para revisão independente
+
+Implementação da **T-007.1 — Experiência de leitura e exploração de materiais** na branch `gemini/t-007-1-reading-ux` (worktree `mentorestudos-t-007-1`, base `d51424a`), aguardando revisão independente do OpenAI Codex (sem merge em `main`, sem início da `T-008`, orçamento R$ 0 preservado).
+
+### Subagentes acionados
+- **Backend Engineer (`a1d356e-631b-4a0e-ac61-cb39bbb5878e`):** migração `003_reading_ux.sql`, estatísticas/termos frequentes em `extract.py`, reconstrução determinística preservando `chunks.id` em `jobs.py`, endpoints `getCollectionLibrary`, `getVersionFile`, `listVersionChunks` e `getChunkContext` em `materials.py`/`routes.py`, além de `test_reading_ux.py`.
+- **Frontend Engineer (`3b67207f-96ed-4cac-aea5-dcb2530c9e3d`):** leitor de PDF original completo com `pdfjs-dist` (`PdfViewer.tsx` em `<canvas>` com rolagem contínua, salto de página, zoom, tela cheia, download e alternância para `Texto extraído`), leitor de Markdown formatado com `react-markdown` sem `rehype-raw` e bloqueio de carregamento automático de recursos externos (`MarkdownViewer.tsx`), destaque `<mark>` seguro (`HighlightedText.tsx`), chips de termos frequentes, estatísticas, contexto de trechos e remoção de UUIDs da UI principal (`Materials.tsx`, `api.ts`, `style.css`).
+- **QA Engineer (`2d16c57f-8f29-4a86-87d7-3636bc8c6e0c`):** revisão estática independente sem bloqueadores.
+- **Browser (`e802a3bb-d878-470b-b84f-42283c2fea80`):** validação visual ponta a ponta em pilha Compose isolada (`http://127.0.0.1:18150/`).
+
+### Evidências executadas após a última edição
+- `contracts/Test-Contracts.ps1`: exit `0` (`27` operações HTTP, `5` exemplos RabbitMQ; aviso de validação parcial em PowerShell < 7.5).
+- `node --test services/study/tests/study.test.ts`: exit `0` (**8/8** passaram).
+- `npm --prefix apps/web run typecheck`: exit `0`.
+- `npm --prefix apps/web test`: exit `0` (**15/15** passaram).
+- `npm --prefix apps/web run build`: exit `0` (executado após alteração em `apps/web/Dockerfile` que também adicionou `mjs` em `/etc/nginx/mime.types`).
+- `python -m unittest discover -s tests -v` (em `services/knowledge` via imagem `gaplab-t007-1-knowledge-api:latest`): exit `0` (**52/52** passaram).
+- **Navegador real (`http://127.0.0.1:18150/`):** validados modo demo (`Como estudar.md`), cadastro/coleção, upload de PDF de 3 páginas com gráfico vetorial e tabela + Markdown com imagem externa (`0` requisições a `example.com` e link `javascript:` bloqueado), busca com `<mark>`, `Abrir trecho` com contexto, `Abrir na página 2` abrindo o `<canvas>` do PDF.js diretamente na página 2, rolagem contínua, zoom (`+`/`-`/`Ajustar à largura`), botão `Tela cheia`, `Texto extraído` e `Baixar original`. Estado `IN_REVIEW`.
+
+### Refinamentos de busca e camada de texto do PDF.js (`gemini/t-007-1-reading-ux`)
+- **Cards de resultado (`api.ts`, `Materials.tsx`):** adicionada `centerExcerpt()` para centralizar a prévia na ocorrência pesquisada com `<mark>` e exibir `{documento} · Versão N · {página/seção}` no cabeçalho (sem UUIDs), mantendo `Abrir trecho` para expandir contexto.
+- **Camada de texto no PDF (`PdfViewer.tsx`, `style.css`):** renderização da `TextLayer` do `pdfjs-dist` alinhada sobre cada `<canvas>`, destaque de termos com `<mark class="pdf-match">` e rolagem automática até a ocorrência ao abrir pela referência da busca.
+- **Verificações após a última edição:** `npm --prefix apps/web run typecheck` (exit `0`), `npm --prefix apps/web test` (**16/16**), `npm --prefix apps/web run build` (exit `0`), e validação real no navegador em `http://127.0.0.1:18150/` confirmando prévia centralizada (`…`) e `mark.pdf-match` visível na área útil da página 2 (`insideViewport: true`, `insidePagesContainer: true`).
+
+## 31/12/2026 — T-007.1 — Gemini / Antigravity — resposta à revisão 3d607dd
+
+Correções para todos os bloqueantes (`B1`–`B5`) e os três apontamentos importantes (zoom/posição, Unicode UTF-16 e integridade de legados) da [revisão independente 3d607dd](https://github.com/gjbaltieri/lab/blob/3d607dd/docs/reviews/T-007.1-independent-review.md) na branch `gemini/t-007-1-reading-ux` (`T-007.1` permanece `IN_REVIEW`, sem merge em `main` e sem iniciar `T-008`).
+
+### Correções e testes de regressão adicionados
+- **B1 — Limpeza imediata de leitor e conteúdo obsoleto (`Materials.tsx`, `MarkdownViewer.tsx`, `PdfViewer.tsx`, `ExtractedChunksView.tsx`, `api.ts`):** `applyLibraryItems` fecha o leitor e limpa resultados quando a versão ativa sai do catálogo `READY`; falhas `403`/`404`/`503` (ou qualquer erro ao buscar `/file` ou `/chunks`) descartam imediatamente conteúdo previamente carregado.
+- **B2 — Abertura exata do `versionId` do resultado (`Materials.tsx`, `api.ts`):** `openViewerForHit` exige `materialId` + `versionId` exatos (`findExactReadyVersion`), recarrega a biblioteca caso desatualizada e exibe erro se a versão não estiver mais disponível, sem abrir outra versão.
+- **B3 & Importante #1/#2 — Alinhamento de glifos no PDF.js, ocorrência exata, zoom e Unicode (`PdfViewer.tsx`, `style.css`, `api.ts`, `api.test.ts`):**
+  - `.pdf-text-layer` configurada com `--total-scale-factor`, `--min-font-size` e regras exatas da `.textLayer` do `pdfjs-dist` v5; `.pdf-page-frame canvas` usa `max-width: none` dentro de `.pdf-pages` com `overflow: auto`.
+  - `computeSpanHighlightSegments` concatena spans da página (suportando palavras divididas) e usa `highlightSnippet` para marcar `data-target-match="true"` na ocorrência do resultado clicado.
+  - Zoom `+`/`-` parte da `effectiveScale` no modo `Ajustar à largura` e preserva a página ativa via ancoragem pelo centro da viewport (`captureScrollAnchor`).
+  - `buildNormalizedIndexMap` mapeia índices UTF-16 exatos para emojis/surrogates e acentos NFD (`'📚 revisão'` destaca `'revisão'`).
+- **B4 & Importante #3 — Isolamento de falhas legadas e verificação de hash (`004_reconcile_isolation.sql`, `jobs.py`, `materials.py`, `test_reading_ux.py`):**
+  - `reconcile()` isola falhas por versão com `reconcile_attempts` e backoff exponencial (`reconcile_retry_at`), garantindo progresso das versões íntegras seguintes.
+  - `_reconcile_legacy_version()` recusa atribuição ambígua quando há trechos `(page_or_section, content)` duplicados ou divergência de contagem; `version_file()` valida `sha256 == content_hash` antes de entregar o arquivo (`404` se divergir).
+- **B5 — Suíte oficial Chrome (`tests/e2e/browser.mjs`):** seletores atualizados para `.result-head`, `.document small:not(.stats)` (sem UUIDs) e versão amigável (`Versão 1` → `Versão 2`), mantendo todas as verificações de HTML inerte e adicionando checagem do leitor PDF (`<canvas>` + `.pdf-text-layer mark.pdf-match`).
+
+### Evidências após a última edição
+- `contracts/Test-Contracts.ps1`: exit `0` (`27` operações HTTP, `5` exemplos RabbitMQ; aviso de validação parcial em PowerShell < 7.5).
+- `node --test services/study/tests/study.test.ts`: **8/8** passaram.
+- `npm --prefix apps/web run typecheck` e `npm --prefix apps/web test`: exit `0` (**20/20** passaram).
+- `python -m unittest discover -s tests -v` (`services/knowledge`): **55/55** passaram.
+- Integração real em PostgreSQL 16.16 e RabbitMQ (`recovery.py`, `materials.py`, `quotas.py`): todos passaram.
+- Suíte oficial Chrome (`tests/e2e/browser.mjs`): `CT-16 T-007 OK`.
+- Validação visual dedicada em Chrome (`http://localhost:18150/`, `clorofila_multi.pdf`): `mark.pdf-match` escalou proporcionalmente (`79.22 × 25 px` → `97.56 × 30 px`) acompanhando `<canvas>` (`661 × 855.41 px` → `813.95 × 1053.36 px`) e manteve página `2` ativa após zoom `+`.
+
+## 31/12/2026 — T-007.1 — Gemini / Antigravity — resposta à reconferência final fc73f1f
+
+Correções pontuais dos dois bloqueantes restantes (`B1` e `B3`) e das duas ressalvas (zoom em páginas estreitas e rotulagem neutra) do [relatório final fc73f1f](https://github.com/gjbaltieri/lab/blob/fc73f1f/docs/reviews/T-007.1-final-review.md) na branch `gemini/t-007-1-reading-ux` (`T-007.1` permanece `IN_REVIEW`, sem merge em `main` e sem iniciar `T-007.2` ou `T-008`).
+
+- **B1 — Privacidade no download (`api.ts`, `MarkdownViewer.tsx`, `PdfViewer.tsx`, `Materials.tsx`, `api.test.ts`):** criado `handleViewerDownloadError` e `onUnavailable`; ao receber `403`, `404` ou `503` em `downloadVersionFile`, ambos os leitores (`MarkdownViewer` e `PdfViewer`) limpam imediatamente o conteúdo carregado e invalidam o leitor/resultados na interface, com testes de regressão para ambos os leitores.
+- **B3 — Ocorrência exata no PDF sem fallback silencioso (`api.ts`, `PdfViewer.tsx`, `tests/e2e/browser.mjs`):** `findTargetMatchRange` passa a alinhar janelas centradas de `highlightSnippet` sobre mapas normalizados (com espaços colapsados e sem espaços) dos spans concatenados; quando o snippet diverge, `targetRange` retorna `null` sem marcar a primeira ocorrência como fallback silencioso. `tests/e2e/browser.mjs` passou a testar duas ocorrências distintas na página 2 (`Clorofila final` e `Clorofila inicial`), confirmando visibilidade de cada `mark[data-target-match="true"]` dentro de `.pdf-pages`.
+- **Zoom em páginas estreitas (`api.ts`, `api.test.ts`):** `computeNextZoomScale` ampliado para `max = 5` com guarda impedindo redução ao clicar `+` (`3.29` → `3.54`, `5.2` → `5.2`).
+- **Rotulagem neutra (`Materials.tsx`):** substituído `'Versão anterior'` por `'Versão referenciada'` quando a versão do resultado ainda não foi confirmada na biblioteca.
+- **Verificações após a última edição:** `contracts/Test-Contracts.ps1` (`27` operações), `node --test services/study/tests/study.test.ts` (**8/8**), `npm --prefix apps/web run typecheck`, `npm --prefix apps/web test` (**21/21**), `npm --prefix apps/web run build`, `python -m unittest discover -s tests -v` (**55/55**) e `node tests/e2e/browser.mjs` (`CT-16 T-007 OK`, incluindo `multi.pdf` com duas ocorrências na página 2).

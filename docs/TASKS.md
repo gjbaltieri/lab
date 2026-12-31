@@ -12,6 +12,7 @@ Estados: `TODO`, `IN_PROGRESS`, `IN_REVIEW`, `BLOCKED`, `DONE`. A reserva deve s
 | T-005 | 1 | [Propor estrutura de código e contratos versionados](../contracts/README.md) | Codex | Aprovação fase 1 | DONE |
 | T-006 | 1 | Ambiente local e CI; isolamento e autenticação | Gemini | T-005 aprovado | DONE |
 | T-007 | 2 | [Upload, processamento e busca lexical](T-007.md) | Codex | T-006 | DONE |
+| T-007.1 | 2 | Experiência de leitura e exploração de materiais | Gemini | T-007 | IN_REVIEW |
 | T-008 | 3 | Exercícios, tentativas e revisão | A definir | T-006, T-007 | TODO |
 | T-009 | 4 | Busca híbrida, benchmark e resiliência | A definir | T-007, T-008 | TODO |
 | T-010 | 5 | Validar e publicar piloto gratuito | A definir | T-004, T-009 e aprovação | TODO |
@@ -55,14 +56,14 @@ Origem no [parecer de 61add4b](https://github.com/gjbaltieri/lab/blob/61add4b/do
 
 ## Reserva de tarefa
 
-- ID:
-- Agente implementador:
-- Agente revisor:
-- Branch/worktree e commit-base:
-- Arquivos/escopo permitidos:
-- Critérios de aceitação:
-- Dependências e decisões aprovadas:
-- Estado:
+- ID: T-007.1
+- Agente implementador: Gemini / Antigravity (`gaplab-software-architect`, `gaplab-backend-engineer`, `gaplab-frontend-engineer`, `gaplab-qa-engineer`)
+- Agente revisor: OpenAI Codex (revisão independente após push)
+- Branch/worktree e commit-base: `gemini/t-007-1-reading-ux` (`mentorestudos-t-007-1`) a partir de `d51424a` (`main`)
+- Arquivos/escopo permitidos: `contracts/http/v1/knowledge.openapi.json`, `services/knowledge/`, `apps/web/`, `tests/e2e/`, `docs/TASKS.md`, `docs/HANDOFF.md`
+- Critérios de aceitação: leitor de PDF original completo (PDF.js com rolagem contínua, página, zoom, tela cheia e abertura direta na página da busca), Markdown formatado sem carregamento automático de recursos externos (zero XSS), download do arquivo original, conteúdo extraído paginado, contexto de trechos, destaque `<mark>` de termos, termos frequentes, estatísticas, versão amigável sem UUIDs na UI principal, compatibilidade estrita da v1 sem N+1 (`GET .../library`), preservação de IDs/ordem dos trechos já processados, orçamento R$ 0 e validação real no navegador.
+- Dependências e decisões aprovadas: `T-007` (`DONE`), `D-004` a `D-014` e aprovação integral da proposta `T-007.1` por Gustavo em 31/12/2026.
+- Estado: IN_REVIEW
 
 Para revisão documental, entregar recomendações sem alterar os documentos normativos simultaneamente. O coordenador pode consolidar mudanças após aprovação.
 

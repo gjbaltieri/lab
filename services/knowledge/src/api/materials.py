@@ -4,7 +4,7 @@ import os
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 import psycopg
@@ -69,6 +69,30 @@ def hit(row: dict) -> dict:
     }
 
 
+def _utc_iso(value) -> str:
+    if isinstance(value, datetime):
+        return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    return str(value)
+
+
+def library_item(row: dict) -> dict:
+    base = material(row)
+    stats = {
+        "wordCount": row.get("word_count") or 0,
+        "chunkCount": row.get("chunk_count") or 0,
+    }
+    if row.get("page_count") is not None:
+        stats["pageCount"] = row["page_count"]
+    return {
+        **base,
+        "versionNumber": row["version_number"] if row.get("version_number") is not None else 1,
+        "createdAt": _utc_iso(row["created_at"]),
+        "mediaType": row["media_type"],
+        "stats": stats,
+        "topTerms": list(row.get("top_terms") or []),
+    }
+
+
 _VISIBLE = """
     FROM materials m JOIN material_versions v ON v.material_id = m.id
     WHERE m.collection_id = %s AND m.owner_id = %s
@@ -98,6 +122,13 @@ class Materials:
                 AND v.id=m.current_version_id ORDER BY v.created_at DESC, v.id
             """, self.scope)
             return [material(row) for row in rows]
+
+    def library(self) -> list[dict]:
+        with self.connect() as conn:
+            rows = conn.execute(_VERSIONS + """
+                AND v.id=m.current_version_id ORDER BY v.created_at DESC, v.id
+            """, self.scope)
+            return [library_item(row) for row in rows]
 
     def status(self, material_id: uuid.UUID, version_id: uuid.UUID) -> dict:
         with self.connect() as conn:
@@ -141,10 +172,14 @@ class Materials:
                     INSERT INTO materials(id,collection_id,owner_id,name) VALUES(%s,%s,%s,%s)
                 """, (material_id, *self.scope, name))
             store_file(self.storage, version_id, data)
+            next_ver = conn.execute(
+                "SELECT COALESCE(MAX(version_number), 0) + 1 AS next_ver FROM material_versions WHERE material_id=%s",
+                (material_id,),
+            ).fetchone()["next_ver"]
             conn.execute("""
-                INSERT INTO material_versions(id,material_id,content_hash,media_type)
-                VALUES (%s,%s,%s,%s)
-            """, (version_id, material_id, digest, media_type))
+                INSERT INTO material_versions(id,material_id,content_hash,media_type,version_number)
+                VALUES (%s,%s,%s,%s,%s)
+            """, (version_id, material_id, digest, media_type, next_ver))
             conn.execute("UPDATE materials SET status='PENDING',current_version_id=%s WHERE id=%s",
                          (version_id, material_id))
             enqueue(conn, "ProcessDocument.v1", material_id, version_id, correlation_id)
@@ -195,3 +230,111 @@ class Materials:
             if not row["chunk_id"]:
                 raise Missing
             return hit(row)
+
+    def version_file(self, material_id: uuid.UUID, version_id: uuid.UUID, *, read_content: bool = True) -> tuple[str, str, bytes]:
+        with self.connect() as conn:
+            row = conn.execute(
+                _VERSIONS + " AND m.id=%s AND v.id=%s",
+                (*self.scope, material_id, version_id),
+            ).fetchone()
+            if not row:
+                raise Missing
+            if row["status"] != "READY":
+                raise NotReady
+            file_path = self.storage / str(version_id)
+            if file_path.is_file():
+                data = file_path.read_bytes()
+                if row["content_hash"] != "demo-v1" and hashlib.sha256(data).hexdigest() != row["content_hash"]:
+                    raise Missing
+                return row["name"], row["media_type"], data if read_content else b""
+            if row["media_type"] == "text/markdown" and row["content_hash"] == "demo-v1":
+                chunks = conn.execute("""
+                    SELECT page_or_section, content
+                    FROM chunks
+                    WHERE version_id=%s
+                    ORDER BY chunk_index ASC NULLS LAST, page_or_section ASC
+                """, (version_id,)).fetchall()
+                if not chunks:
+                    raise Missing
+                if not read_content:
+                    return row["name"], row["media_type"], b""
+                markdown = "\n\n".join(f"# {c['page_or_section']}\n\n{c['content']}" for c in chunks)
+                return row["name"], row["media_type"], markdown.encode("utf-8")
+            raise Missing
+
+    def version_chunks(self, material_id: uuid.UUID, version_id: uuid.UUID, offset: int, limit: int) -> dict:
+        with self.connect() as conn:
+            ver = conn.execute("""
+                SELECT v.id, v.material_id, v.status, v.media_type,
+                       EXISTS (SELECT 1 FROM chunks c WHERE c.version_id=v.id AND c.chunk_index IS NULL) AS has_unindexed
+                FROM materials m JOIN material_versions v ON v.material_id=m.id
+                WHERE m.collection_id=%s AND m.owner_id=%s AND m.id=%s AND v.id=%s
+                  AND m.status NOT IN ('DELETING','DELETED') AND v.status NOT IN ('DELETING','DELETED')
+            """, (*self.scope, material_id, version_id)).fetchone()
+            if not ver:
+                raise Missing
+            if ver["status"] != "READY" or ver["has_unindexed"]:
+                raise NotReady
+            total = conn.execute(
+                "SELECT COUNT(*) AS total FROM chunks WHERE version_id=%s",
+                (version_id,),
+            ).fetchone()["total"]
+            rows = conn.execute("""
+                SELECT %s::uuid AS material_id, %s::uuid AS id, %s::text AS media_type,
+                       id AS chunk_id, page_or_section, content
+                FROM chunks
+                WHERE version_id=%s
+                ORDER BY chunk_index ASC
+                LIMIT %s OFFSET %s
+            """, (material_id, version_id, ver["media_type"], version_id, limit, offset)).fetchall()
+            items = [hit(row) for row in rows]
+            return {
+                "items": items,
+                "total": total,
+                "limit": limit,
+                "offset": offset,
+                "hasMore": offset + len(items) < total,
+            }
+
+    def chunk_context(
+        self, material_id: uuid.UUID, version_id: uuid.UUID, chunk_id: uuid.UUID, before: int, after: int
+    ) -> dict:
+        with self.connect() as conn:
+            row = conn.execute("""
+                SELECT v.id, v.material_id, v.status, v.media_type,
+                       EXISTS (SELECT 1 FROM chunks c2 WHERE c2.version_id=v.id AND c2.chunk_index IS NULL) AS has_unindexed,
+                       c.id AS chunk_id, c.chunk_index, c.page_or_section, c.content
+                FROM materials m
+                JOIN material_versions v ON v.material_id=m.id
+                LEFT JOIN chunks c ON c.version_id=v.id AND c.id=%s
+                WHERE m.collection_id=%s AND m.owner_id=%s AND m.id=%s AND v.id=%s
+                  AND m.status NOT IN ('DELETING','DELETED') AND v.status NOT IN ('DELETING','DELETED')
+            """, (chunk_id, *self.scope, material_id, version_id)).fetchone()
+            if not row:
+                raise Missing
+            if row["status"] != "READY" or row["has_unindexed"]:
+                raise NotReady
+            if not row["chunk_id"]:
+                raise Missing
+            target_idx = row["chunk_index"]
+            target_hit = hit(row)
+            neighbors = conn.execute("""
+                SELECT %s::uuid AS material_id, %s::uuid AS id, %s::text AS media_type,
+                       id AS chunk_id, chunk_index, page_or_section, content
+                FROM chunks
+                WHERE version_id=%s
+                  AND chunk_index BETWEEN %s AND %s
+                  AND chunk_index <> %s
+                ORDER BY chunk_index ASC
+            """, (
+                material_id,
+                version_id,
+                row["media_type"],
+                version_id,
+                max(0, target_idx - before),
+                target_idx + after,
+                target_idx,
+            )).fetchall()
+            before_hits = [hit(n) for n in neighbors if n["chunk_index"] < target_idx]
+            after_hits = [hit(n) for n in neighbors if n["chunk_index"] > target_idx]
+            return {"target": target_hit, "before": before_hits, "after": after_hits}

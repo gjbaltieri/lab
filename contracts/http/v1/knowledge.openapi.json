@@ -231,6 +231,123 @@
           }
         }
       }
+    },
+    "/collections/{collectionId}/library": {
+      "get": {
+        "operationId": "getCollectionLibrary",
+        "summary": "Lista biblioteca da coleção com versão amigável, estatísticas e termos frequentes sem N+1",
+        "parameters": [
+          {"name":"collectionId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "Biblioteca da coleção",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["items"],
+                  "properties": {
+                    "items": {"type":"array","items":{"$ref":"#/components/schemas/LibraryItem"}}
+                  }
+                }
+              }
+            }
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        }
+      }
+    },
+    "/collections/{collectionId}/materials/{materialId}/versions/{versionId}/file": {
+      "get": {
+        "operationId": "getVersionFile",
+        "summary": "Entrega o arquivo original (ou Markdown sintetizado na demo) para visualização ou download",
+        "parameters": [
+          {"name":"collectionId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"materialId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"versionId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"disposition","in":"query","required":false,"schema":{"type":"string","enum":["inline","attachment"],"default":"inline"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "Arquivo do material pronto",
+            "content": {
+              "application/pdf": {"schema":{"type":"string","format":"binary"}},
+              "text/markdown": {"schema":{"type":"string"}}
+            }
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        }
+      }
+    },
+    "/collections/{collectionId}/materials/{materialId}/versions/{versionId}/chunks": {
+      "get": {
+        "operationId": "listVersionChunks",
+        "summary": "Lista paginada dos trechos extraídos de uma versão pronta na ordem original do documento",
+        "parameters": [
+          {"name":"collectionId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"materialId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"versionId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"offset","in":"query","required":false,"schema":{"type":"integer","minimum":0,"default":0}},
+          {"name":"limit","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":50,"default":20}}
+        ],
+        "responses": {
+          "200": {
+            "description": "Trechos paginados",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/VersionChunkPage"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        }
+      }
+    },
+    "/collections/{collectionId}/materials/{materialId}/versions/{versionId}/chunks/{chunkId}/context": {
+      "get": {
+        "operationId": "getChunkContext",
+        "summary": "Obtém um trecho e seus vizinhos imediatos para contexto de leitura",
+        "parameters": [
+          {"name":"collectionId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"materialId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"versionId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"chunkId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"before","in":"query","required":false,"schema":{"type":"integer","minimum":0,"maximum":3,"default":1}},
+          {"name":"after","in":"query","required":false,"schema":{"type":"integer","minimum":0,"maximum":3,"default":1}}
+        ],
+        "responses": {
+          "200": {
+            "description": "Trecho alvo e contexto adjacente",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/ChunkContext"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        }
+      }
     }
   },
   "components": {
@@ -341,6 +458,77 @@
           "source": {"$ref":"#/components/schemas/Source"},
           "location": {"$ref":"#/components/schemas/Location"},
           "text": {"type":"string","minLength":1,"maxLength":8000}
+        }
+      },
+      "LibraryStats": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["wordCount","chunkCount"],
+        "properties": {
+          "pageCount": {"type":"integer","minimum":1},
+          "wordCount": {"type":"integer","minimum":0},
+          "chunkCount": {"type":"integer","minimum":0}
+        }
+      },
+      "LibraryItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["materialId","versionId","name","status","embeddingStatus","coverage","pagesWithoutText","versionNumber","createdAt","mediaType","stats","topTerms"],
+        "properties": {
+          "materialId": {"type":"string","format":"uuid"},
+          "versionId": {"type":"string","format":"uuid"},
+          "name": {"type":"string","minLength":1,"maxLength":255},
+          "status": {"type":"string","enum":["PENDING","PROCESSING","READY","FAILED"]},
+          "embeddingStatus": {"type":"string","enum":["NOT_REQUESTED","PENDING","READY","FAILED"]},
+          "coverage": {"type":"string","enum":["UNKNOWN","FULL","PARTIAL"]},
+          "pagesWithoutText": {"type":"array","items":{"type":"integer","minimum":1}},
+          "errorCode": {
+            "type": "string",
+            "enum": ["INVALID_DOCUMENT","NO_EXTRACTABLE_TEXT","PAGE_LIMIT_EXCEEDED","PROCESSING_FAILED"]
+          },
+          "versionNumber": {"type":"integer","minimum":1},
+          "createdAt": {"type":"string","format":"date-time"},
+          "mediaType": {"type":"string","enum":["application/pdf","text/markdown"]},
+          "stats": {"$ref":"#/components/schemas/LibraryStats"},
+          "topTerms": {"type":"array","items":{"type":"string","minLength":1,"maxLength":64}}
+        },
+        "allOf": [
+          {
+            "if": {"properties":{"status":{"const":"FAILED"}}},
+            "then": {"required":["errorCode"]},
+            "else": {"not":{"required":["errorCode"]}}
+          },
+          {
+            "if": {"properties":{"coverage":{"const":"PARTIAL"}}},
+            "then": {"properties":{"pagesWithoutText":{"minItems":1,"uniqueItems":true}}},
+            "else": {"properties":{"pagesWithoutText":{"maxItems":0}}}
+          },
+          {
+            "if": {"properties":{"status":{"const":"READY"}}},
+            "then": {"properties":{"coverage":{"type":"string","enum":["FULL","PARTIAL"]}}}
+          }
+        ]
+      },
+      "VersionChunkPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["items","total","limit","offset","hasMore"],
+        "properties": {
+          "items": {"type":"array","items":{"$ref":"#/components/schemas/Hit"}},
+          "total": {"type":"integer","minimum":0},
+          "limit": {"type":"integer","minimum":1,"maximum":50},
+          "offset": {"type":"integer","minimum":0},
+          "hasMore": {"type":"boolean"}
+        }
+      },
+      "ChunkContext": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["target","before","after"],
+        "properties": {
+          "target": {"$ref":"#/components/schemas/Hit"},
+          "before": {"type":"array","items":{"$ref":"#/components/schemas/Hit"}},
+          "after": {"type":"array","items":{"$ref":"#/components/schemas/Hit"}}
         }
       }
     },
