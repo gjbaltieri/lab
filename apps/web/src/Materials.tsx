@@ -302,6 +302,7 @@ export function Materials({ collection, expire }: { collection: Collection; expi
             highlightSnippet={viewer.highlightSnippet}
             onClose={() => setViewer(null)}
             onExpire={expire}
+            onUnavailable={failed}
           />
         ) : (
           <MarkdownViewer
@@ -310,6 +311,7 @@ export function Materials({ collection, expire }: { collection: Collection; expi
             query={submittedQuery}
             onClose={() => setViewer(null)}
             onExpire={expire}
+            onUnavailable={failed}
           />
         )
       )}
@@ -332,7 +334,7 @@ export function Materials({ collection, expire }: { collection: Collection; expi
             const versionText = material
               ? (material.versionId === result.source.versionId
                 ? `Versão ${material.versionNumber}`
-                : 'Versão anterior')
+                : 'Versão referenciada')
               : null;
             const headerLabel = [materialName, versionText, locationLabel(result.location)]
               .filter(Boolean)

@@ -89,6 +89,35 @@ function mixedPdf() {
     `trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${pdf.length}\n%%EOF\n`;
 }
 
+// PDF com duas ocorrências distintas ("Clorofila inicial" e "Clorofila final") na página 2.
+function multiOccurrencePdf() {
+  const p1 = 'BT /F1 16 Tf 40 740 Td (Pagina 1 Introducao) Tj ET\n';
+  const filler = Array.from({ length: 55 }, (_, i) =>
+    `BT /F1 10 Tf 40 ${700 - i * 11} Td (Vegetacao verde folhagem plantas agua terra luz) Tj ET`
+  ).join('\n');
+  const p2 = 'BT /F1 18 Tf 40 740 Td (Clorofila inicial) Tj ET\n' + filler + '\nBT /F1 18 Tf 40 50 Td (Clorofila final) Tj ET\n';
+  const p3 = 'BT /F1 16 Tf 40 740 Td (Pagina 3 Conclusao) Tj ET\n';
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 /MediaBox [0 0 612 792] >>',
+    '<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 6 0 R >> >> /Contents 7 0 R >>',
+    '<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 6 0 R >> >> /Contents 8 0 R >>',
+    '<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 6 0 R >> >> /Contents 9 0 R >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    `<< /Length ${p1.length} >>\nstream\n${p1}endstream`,
+    `<< /Length ${p2.length} >>\nstream\n${p2}endstream`,
+    `<< /Length ${p3.length} >>\nstream\n${p3}endstream`,
+  ];
+  let pdf = '%PDF-1.4\n';
+  const offsets = ['0000000000 65535 f '];
+  objects.forEach((object, i) => {
+    offsets.push(String(pdf.length).padStart(10, '0') + ' 00000 n ');
+    pdf += `${i + 1} 0 obj\n${object}\nendobj\n`;
+  });
+  return pdf + `xref\n0 ${offsets.length}\n${offsets.join('\n')}\n` +
+    `trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${pdf.length}\n%%EOF\n`;
+}
+
 try {
   const { targetId } = await call('Target.createTarget', { url: 'about:blank' });
   ({ sessionId } = await call('Target.attachToTarget', { targetId, flatten: true }));
@@ -135,6 +164,49 @@ try {
   await fill('query', 'estiagem');
   await click('Pesquisar');
   await visible('Seção · Cerrado');
+  await selectFile('multi.pdf', multiOccurrencePdf());
+  await click('Enviar material');
+  await visible('multi.pdf');
+  await check('document.querySelectorAll(".document .READY").length === 2', 'multi.pdf pronto');
+  await fill('query', 'clorofila');
+  await click('Pesquisar');
+  await visible('Clorofila final');
+  await check(`(() => {
+    const cards = [...document.querySelectorAll('.result')];
+    const finalCard = cards.find(c => c.textContent.includes('Clorofila final'));
+    const btn = finalCard && [...finalCard.querySelectorAll('button')].find(b => b.textContent.includes('Abrir na página 2'));
+    if (!btn) return false;
+    btn.click();
+    return true;
+  })()`, 'abrir ocorrencia final na pagina 2');
+  await check(`(() => {
+    const container = document.querySelector('.pdf-pages');
+    const mark = document.querySelector('.pdf-text-layer mark[data-target-match="true"]');
+    if (!container || !mark) return false;
+    const c = container.getBoundingClientRect();
+    const r = mark.getBoundingClientRect();
+    const spanText = mark.parentElement?.textContent || '';
+    return spanText.includes('final') && r.height > 0 && r.top >= c.top - 2 && r.bottom <= c.bottom + 2;
+  })()`, 'ocorrencia final visivel no leitor PDF');
+  await click('Fechar leitor');
+  await check(`(() => {
+    const cards = [...document.querySelectorAll('.result')];
+    const initCard = cards.find(c => c.textContent.includes('Clorofila inicial'));
+    const btn = initCard && [...initCard.querySelectorAll('button')].find(b => b.textContent.includes('Abrir na página 2'));
+    if (!btn) return false;
+    btn.click();
+    return true;
+  })()`, 'abrir ocorrencia inicial na pagina 2');
+  await check(`(() => {
+    const container = document.querySelector('.pdf-pages');
+    const mark = document.querySelector('.pdf-text-layer mark[data-target-match="true"]');
+    if (!container || !mark) return false;
+    const c = container.getBoundingClientRect();
+    const r = mark.getBoundingClientRect();
+    const spanText = mark.parentElement?.textContent || '';
+    return spanText.includes('inicial') && r.height > 0 && r.top >= c.top - 2 && r.bottom <= c.bottom + 2;
+  })()`, 'ocorrencia inicial visivel no leitor PDF');
+  await click('Fechar leitor');
   await call('Emulation.setDeviceMetricsOverride', {width: 375, height: 812, deviceScaleFactor: 1, mobile:true});
   await check('document.documentElement.scrollWidth <= innerWidth', 'largura móvel');
   await click('Excluir');

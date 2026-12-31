@@ -379,11 +379,36 @@ export function computeNextZoomScale(
   direction: 'in' | 'out',
   step = 0.25,
   min = 0.5,
-  max = 3.0,
+  max = 5,
 ): number {
   const base = Number.isFinite(currentEffectiveScale) && currentEffectiveScale > 0 ? currentEffectiveScale : 1;
-  const raw = direction === 'in' ? base + step : base - step;
-  return Math.min(max, Math.max(min, Number(raw.toFixed(2))));
+  if (direction === 'in') {
+    const effectiveMax = Math.max(max, base);
+    return Math.min(effectiveMax, Math.max(base, Number((base + step).toFixed(2))));
+  }
+  const effectiveMin = Math.min(min, base);
+  return Math.max(effectiveMin, Math.min(base, Number((base - step).toFixed(2))));
+}
+
+export function handleViewerDownloadError(
+  err: unknown,
+  callbacks: {
+    onExpire: () => void;
+    onUnavailable: (err: ApiError) => void;
+    clearLocal: () => void;
+    setError: (message: string) => void;
+  },
+): void {
+  if (err instanceof ApiError && err.status === 401) {
+    callbacks.onExpire();
+    return;
+  }
+  if (err instanceof ApiError && [403, 404, 503].includes(err.status)) {
+    callbacks.clearLocal();
+    callbacks.onUnavailable(err);
+    return;
+  }
+  callbacks.setError(errorText(err));
 }
 
 function collapseNormalizedWithMap(text: string): {
@@ -421,6 +446,46 @@ function collapseNormalizedWithMap(text: string): {
   return { collapsed: chars.join(''), origStarts: starts, origEnds: ends };
 }
 
+function stripSpacesNormalizedWithMap(text: string): {
+  stripped: string;
+  origStarts: number[];
+  origEnds: number[];
+} {
+  const { normText, origStarts, origEnds } = buildNormalizedIndexMap(text);
+  const chars: string[] = [];
+  const starts: number[] = [];
+  const ends: number[] = [];
+
+  for (let i = 0; i < normText.length; i++) {
+    const ch = normText[i];
+    if (!/\s/.test(ch)) {
+      chars.push(ch);
+      starts.push(origStarts[i]);
+      ends.push(origEnds[i]);
+    }
+  }
+  return { stripped: chars.join(''), origStarts: starts, origEnds: ends };
+}
+
+function buildSnippetCandidates(snippet: string, query: string, maxNonSpaceChars = 90): string[] {
+  const snipMatches = findNormalizedMatches(snippet, query);
+  const queryLenNoSpace = stripSpacesNormalizedWithMap(query).stripped.length;
+  const minDistinctiveLen = queryLenNoSpace + 6;
+  const rawWindows: string[] = [];
+
+  if (snipMatches.length > 0) {
+    const m = snipMatches[0];
+    const center = Math.floor((m.start + m.end) / 2);
+    rawWindows.push(snippet.slice(Math.max(0, center - maxNonSpaceChars), Math.min(snippet.length, center + maxNonSpaceChars)));
+    rawWindows.push(snippet.slice(m.start, Math.min(snippet.length, m.start + 64)));
+    rawWindows.push(snippet.slice(Math.max(0, m.end - 64), m.end));
+  } else {
+    rawWindows.push(snippet);
+  }
+
+  return rawWindows.filter(w => stripSpacesNormalizedWithMap(w).stripped.length >= minDistinctiveLen);
+}
+
 export function findTargetMatchRange(
   fullPageText: string,
   query: string,
@@ -430,24 +495,39 @@ export function findTargetMatchRange(
   if (!ranges.length) return { ranges: [], targetRange: null };
 
   if (snippet && snippet.trim()) {
+    const candidates = buildSnippetCandidates(snippet, query);
     const pageNorm = collapseNormalizedWithMap(fullPageText);
-    const snipNorm = collapseNormalizedWithMap(snippet).collapsed;
-    if (snipNorm) {
-      let snipIdx = pageNorm.collapsed.indexOf(snipNorm);
-      let snipLen = snipNorm.length;
-      if (snipIdx === -1 && snipNorm.length > 48) {
-        const prefix = snipNorm.slice(0, 48).trim();
-        snipIdx = pageNorm.collapsed.indexOf(prefix);
-        snipLen = prefix.length;
+    const pageNoSpace = stripSpacesNormalizedWithMap(fullPageText);
+
+    for (const candidate of candidates) {
+      const snipCollapsed = collapseNormalizedWithMap(candidate).collapsed;
+      if (snipCollapsed) {
+        const snipIdx = pageNorm.collapsed.indexOf(snipCollapsed);
+        if (snipIdx !== -1) {
+          const origSnipStart = pageNorm.origStarts[snipIdx];
+          const origSnipEnd = pageNorm.origEnds[snipIdx + snipCollapsed.length - 1];
+          const inside = ranges.find(r => r.start >= origSnipStart && r.end <= origSnipEnd)
+            ?? ranges.find(r => r.end > origSnipStart && r.start < origSnipEnd);
+          if (inside) return { ranges, targetRange: inside };
+        }
       }
-      if (snipIdx !== -1) {
-        const origSnipStart = pageNorm.origStarts[snipIdx];
-        const origSnipEnd = pageNorm.origEnds[snipIdx + snipLen - 1];
-        const inside = ranges.find(r => r.start >= origSnipStart && r.end <= origSnipEnd)
-          ?? ranges.find(r => r.end > origSnipStart && r.start < origSnipEnd);
-        if (inside) return { ranges, targetRange: inside };
+
+      const snipNoSpaceFull = stripSpacesNormalizedWithMap(candidate).stripped;
+      const snipNoSpace = snipNoSpaceFull.length > 90 ? snipNoSpaceFull.slice(0, 90) : snipNoSpaceFull;
+      if (snipNoSpace) {
+        const snipIdx = pageNoSpace.stripped.indexOf(snipNoSpace);
+        if (snipIdx !== -1) {
+          const origSnipStart = pageNoSpace.origStarts[snipIdx];
+          const origSnipEnd = pageNoSpace.origEnds[snipIdx + snipNoSpace.length - 1];
+          const inside = ranges.find(r => r.start >= origSnipStart && r.end <= origSnipEnd)
+            ?? ranges.find(r => r.end > origSnipStart && r.start < origSnipEnd);
+          if (inside) return { ranges, targetRange: inside };
+        }
       }
     }
+
+    // Sem fallback silencioso para a primeira ocorrência quando o snippet não corresponde.
+    return { ranges, targetRange: null };
   }
 
   return { ranges, targetRange: ranges[0] };

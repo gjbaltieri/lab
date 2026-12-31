@@ -5,7 +5,7 @@ import {
   ApiError, request, followVersion, upload, locationLabel, retryDelay,
   highlightParts, centerExcerpt, formatStats, versionLabel, safeMarkdownUrl,
   computeNextZoomScale, computeSpanHighlightSegments, findExactReadyVersion,
-  isVersionReadyInLibrary, type LibraryItem,
+  handleViewerDownloadError, isVersionReadyInLibrary, type LibraryItem,
 } from '../src/api.ts';
 
 const pending = {
@@ -199,21 +199,22 @@ test('highlightParts preserva alinhamento UTF-16 com emojis surrogate e acentos 
   assert.equal(nfdParts.map(p => p.text).join(''), nfdText);
 });
 
-test('computeNextZoomScale incrementa a partir da escala efetiva em modo fit até 3.0', () => {
+test('computeNextZoomScale incrementa a partir da escala efetiva em modo fit até 5.0 e nunca encolhe página estreita', () => {
   assert.equal(computeNextZoomScale(1.52, 'in'), 1.77);
   assert.equal(computeNextZoomScale(0.85, 'in'), 1.1);
-  assert.equal(computeNextZoomScale(2.9, 'in'), 3.0);
+  assert.equal(computeNextZoomScale(3.29, 'in'), 3.54);
+  assert.equal(computeNextZoomScale(5.2, 'in'), 5.2);
   assert.equal(computeNextZoomScale(0.6, 'out'), 0.5);
 });
 
-test('computeSpanHighlightSegments destaca palavras quebradas entre spans e marca exatamente a ocorrência do snippet', () => {
+test('computeSpanHighlightSegments trata quebras de linha entre spans e não faz fallback silencioso quando snippet diverge', () => {
   const spans = [
     'Clorofila inicial na folha. ',
     'Texto intermediário longo. ',
     'Clo',
-    'rofila final no caule.',
+    'rofila\nfinal\nno caule.',
   ];
-  const segs = computeSpanHighlightSegments(spans, 'clorofila', 'Clorofila final no caule.');
+  const segs = computeSpanHighlightSegments(spans, 'clorofila', 'Resumo de contexto: Clorofila final no caule.');
 
   assert.deepEqual(segs[0], [
     { text: 'Clorofila', match: true, isTarget: false },
@@ -224,8 +225,40 @@ test('computeSpanHighlightSegments destaca palavras quebradas entre spans e marc
   ]);
   assert.deepEqual(segs[3], [
     { text: 'rofila', match: true, isTarget: true },
-    { text: ' final no caule.', match: false, isTarget: false },
+    { text: '\nfinal\nno caule.', match: false, isTarget: false },
   ]);
+
+  const noFallback = computeSpanHighlightSegments(spans, 'clorofila', 'Trecho totalmente diferente sem correspondência.');
+  const targetFlags = noFallback.flat().filter(s => s.match).map(s => s.isTarget);
+  assert.deepEqual(targetFlags, [false, false, false]);
+});
+
+test('handleViewerDownloadError invalida leitor local e notifica indisponibilidade em 403, 404 e 503', () => {
+  for (const status of [403, 404, 503]) {
+    let cleared = false;
+    let unavailableStatus = 0;
+    let expired = false;
+    let errorMsg = '';
+    handleViewerDownloadError(new ApiError(status, 'Indisponível'), {
+      onExpire: () => { expired = true; },
+      onUnavailable: err => { unavailableStatus = err.status; },
+      clearLocal: () => { cleared = true; },
+      setError: msg => { errorMsg = msg; },
+    });
+    assert.equal(cleared, true);
+    assert.equal(unavailableStatus, status);
+    assert.equal(expired, false);
+    assert.equal(errorMsg, '');
+  }
+
+  let expired401 = false;
+  handleViewerDownloadError(new ApiError(401, 'Expirada'), {
+    onExpire: () => { expired401 = true; },
+    onUnavailable: () => assert.fail(),
+    clearLocal: () => assert.fail(),
+    setError: () => assert.fail(),
+  });
+  assert.equal(expired401, true);
 });
 
 test('findExactReadyVersion e isVersionReadyInLibrary exigem materialId, versionId exato e status READY', () => {

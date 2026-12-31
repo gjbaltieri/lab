@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import {
-  ApiError, downloadVersionFile, errorText, fetchVersionFileBlob, formatStats, safeMarkdownUrl, versionLabel,
+  ApiError, downloadVersionFile, errorText, fetchVersionFileBlob, formatStats,
+  handleViewerDownloadError, safeMarkdownUrl, versionLabel,
   type LibraryItem,
 } from './api.ts';
 import { ExtractedChunksView } from './ExtractedChunksView.tsx';
@@ -14,12 +15,14 @@ export function MarkdownViewer({
   query,
   onClose,
   onExpire,
+  onUnavailable,
 }: {
   base: string;
   item: LibraryItem;
   query: string;
   onClose: () => void;
   onExpire: () => void;
+  onUnavailable: (err: ApiError) => void;
 }) {
   const [mode, setMode] = useState<ViewerMode>('original');
   const [content, setContent] = useState<string | null>(null);
@@ -61,11 +64,12 @@ export function MarkdownViewer({
     try {
       await downloadVersionFile(base, item, item.name);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
-        onExpire();
-        return;
-      }
-      setError(errorText(err));
+      handleViewerDownloadError(err, {
+        onExpire,
+        onUnavailable,
+        clearLocal: () => setContent(null),
+        setError,
+      });
     } finally {
       setDownloading(false);
     }

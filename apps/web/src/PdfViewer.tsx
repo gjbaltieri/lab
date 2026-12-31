@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask, TextLayer } from 'pdfjs-dist';
 import {
   ApiError, computeNextZoomScale, computeSpanHighlightSegments, downloadVersionFile,
-  errorText, fetchVersionFileBlob, formatStats, versionLabel,
+  errorText, fetchVersionFileBlob, formatStats, handleViewerDownloadError, versionLabel,
   type LibraryItem,
 } from './api.ts';
 import { ExtractedChunksView } from './ExtractedChunksView.tsx';
@@ -46,6 +46,7 @@ export function PdfViewer({
   highlightSnippet,
   onClose,
   onExpire,
+  onUnavailable,
 }: {
   base: string;
   item: LibraryItem;
@@ -55,6 +56,7 @@ export function PdfViewer({
   highlightSnippet?: string;
   onClose: () => void;
   onExpire: () => void;
+  onUnavailable: (err: ApiError) => void;
 }) {
   const [mode, setMode] = useState<ViewerMode>('original');
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
@@ -185,14 +187,16 @@ export function PdfViewer({
     setCurrentPage(clamped);
     setPageInput(String(clamped));
     const pageEl = pageRefs.current.get(clamped);
-    const targetMatch = pageEl?.querySelector('mark[data-target-match="true"]')
-      ?? pageEl?.querySelector('mark.pdf-match');
+    const hasSnippet = Boolean(highlightSnippet?.trim());
+    const targetMatch = hasSnippet
+      ? pageEl?.querySelector('mark[data-target-match="true"]')
+      : (pageEl?.querySelector('mark[data-target-match="true"]') ?? pageEl?.querySelector('mark.pdf-match'));
     if (targetMatch) {
       targetMatch.scrollIntoView({ block: 'center', behavior });
     } else if (pageEl) {
       pageEl.scrollIntoView({ block: 'start', behavior });
     }
-  }, [numPages]);
+  }, [numPages, highlightSnippet]);
 
   const captureScrollAnchor = useCallback(() => {
     const scrollEl = scrollRef.current;
@@ -381,11 +385,15 @@ export function PdfViewer({
     try {
       await downloadVersionFile(base, item, item.name);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
-        onExpire();
-        return;
-      }
-      setError(errorText(err));
+      handleViewerDownloadError(err, {
+        onExpire,
+        onUnavailable,
+        clearLocal: () => {
+          setPdfDoc(null);
+          setNumPages(0);
+        },
+        setError,
+      });
     } finally {
       setDownloading(false);
     }
