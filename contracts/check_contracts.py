@@ -110,7 +110,7 @@ def check_http():
                 check_operation(path, method, op)
     for name in ("Error", "Source"):
         require(schemas["study"][name] == schemas["knowledge"][name], f"Divergência: {name}")
-    require(len(operations) == 23, "Esperadas 23 operações")
+    require(len(operations) == 27, "Esperadas 27 operações")
     authorize = operations["authorizeCollection"]
     request = authorize["requestBody"]["content"]["application/json"]["schema"]
     require(authorize["requestBody"]["required"] is True

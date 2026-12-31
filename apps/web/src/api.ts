@@ -12,14 +12,39 @@ export interface Material {
   versionId: string;
   name: string;
   status: 'PENDING' | 'PROCESSING' | 'READY' | 'FAILED';
+  embeddingStatus?: 'NOT_REQUESTED' | 'PENDING' | 'READY' | 'FAILED';
   errorCode?: 'INVALID_DOCUMENT' | 'NO_EXTRACTABLE_TEXT' | 'PAGE_LIMIT_EXCEEDED' | 'PROCESSING_FAILED';
   coverage: 'UNKNOWN' | 'FULL' | 'PARTIAL';
   pagesWithoutText: number[];
+}
+export interface LibraryStats {
+  pageCount?: number;
+  wordCount: number;
+  chunkCount: number;
+}
+export interface LibraryItem extends Material {
+  versionNumber: number;
+  createdAt: string;
+  mediaType: 'application/pdf' | 'text/markdown';
+  stats: LibraryStats;
+  topTerms: string[];
 }
 export interface Hit {
   source: { materialId: string; versionId: string; chunkId: string };
   location: { page: number } | { section: string };
   text: string;
+}
+export interface VersionChunkPage {
+  items: Hit[];
+  total: number;
+  limit: number;
+  offset: number;
+  hasMore: boolean;
+}
+export interface ChunkContext {
+  target: Hit;
+  before: Hit[];
+  after: Hit[];
 }
 
 export class ApiError extends Error {
@@ -56,11 +81,11 @@ function sleep(ms: number, signal?: AbortSignal | null) {
 }
 
 // Só uma repetição automática, para leitura. Envios sempre exigem ação explícita.
-export async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
+async function fetchWithRetry(url: string, options: RequestInit = {}): Promise<Response> {
   for (let attempt = 0; ; attempt++) {
-    const response = await fetch(url, { cache: 'no-store', ...options });
+    const response = await fetch(url, { cache: 'no-store', credentials: 'include', ...options });
     const { status } = response;
-    if (response.ok) return status === 204 ? undefined as T : response.json();
+    if (response.ok) return response;
     const data = await response.json().catch(() => null);
     const message = data?.message || (status === 413 ? 'Arquivo acima do limite.' : 'Não foi possível concluir a operação.');
     if (status === 429 || status === 503) {
@@ -74,6 +99,11 @@ export async function request<T>(url: string, options: RequestInit = {}): Promis
     }
     throw new ApiError(status, message);
   }
+}
+
+export async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
+  const response = await fetchWithRetry(url, options);
+  return response.status === 204 ? undefined as T : response.json();
 }
 
 export function post(body: object): RequestInit {
@@ -109,4 +139,163 @@ export async function followVersion(base: string, initial: Material, signal: Abo
     changed(current);
     interval = Math.min(15000, interval * 2);
   }
+}
+
+export function getCollectionLibrary(base: string, signal?: AbortSignal) {
+  return request<{ items: LibraryItem[] }>(`${base}/library`, { signal });
+}
+
+export function listVersionChunks(
+  base: string,
+  source: Pick<Material, 'materialId' | 'versionId'>,
+  offset = 0,
+  limit = 20,
+  signal?: AbortSignal,
+) {
+  const params = new URLSearchParams({ offset: String(offset), limit: String(limit) });
+  return request<VersionChunkPage>(`${base}${versionPath(source)}/chunks?${params.toString()}`, { signal });
+}
+
+export function getChunkContext(
+  base: string,
+  source: Hit['source'],
+  before = 1,
+  after = 1,
+  signal?: AbortSignal,
+) {
+  const params = new URLSearchParams({ before: String(before), after: String(after) });
+  return request<ChunkContext>(
+    `${base}${versionPath(source)}/chunks/${source.chunkId}/context?${params.toString()}`,
+    { signal },
+  );
+}
+
+export async function fetchVersionFileBlob(
+  base: string,
+  source: Pick<Material, 'materialId' | 'versionId'>,
+  disposition: 'inline' | 'attachment' = 'inline',
+  signal?: AbortSignal,
+): Promise<Blob> {
+  const response = await fetchWithRetry(
+    `${base}${versionPath(source)}/file?disposition=${disposition}`,
+    { signal },
+  );
+  return response.blob();
+}
+
+export async function downloadVersionFile(
+  base: string,
+  source: Pick<Material, 'materialId' | 'versionId'>,
+  filename: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  const blob = await fetchVersionFileBlob(base, source, 'attachment', signal);
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = filename;
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+  }
+}
+
+function stripDiacritics(value: string): string {
+  return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function highlightParts(text: string, query: string): Array<{ text: string; match: boolean }> {
+  if (!text) return [];
+  const rawTerms = query.trim().split(/\s+/).map(stripDiacritics).filter(Boolean);
+  if (!rawTerms.length) return [{ text, match: false }];
+
+  const uniqueTerms = Array.from(new Set(rawTerms)).sort((a, b) => b.length - a.length);
+  const pattern = new RegExp(uniqueTerms.map(escapeRegExp).join('|'), 'g');
+
+  const normChars: string[] = [];
+  const origStarts: number[] = [];
+  const origEnds: number[] = [];
+
+  for (let i = 0; i < text.length; ) {
+    const cp = text.codePointAt(i)!;
+    const chLen = cp > 0xffff ? 2 : 1;
+    const stripped = stripDiacritics(text.slice(i, i + chLen));
+    if (!stripped) {
+      if (origEnds.length > 0) origEnds[origEnds.length - 1] = i + chLen;
+    } else {
+      for (const sc of stripped) {
+        normChars.push(sc);
+        origStarts.push(i);
+        origEnds.push(i + chLen);
+      }
+    }
+    i += chLen;
+  }
+
+  const normText = normChars.join('');
+  const parts: Array<{ text: string; match: boolean }> = [];
+  let lastOrigEnd = 0;
+
+  for (const m of normText.matchAll(pattern)) {
+    const normStart = m.index ?? 0;
+    const normEnd = normStart + m[0].length;
+    if (normEnd <= normStart) continue;
+    const origStart = origStarts[normStart];
+    const origEnd = origEnds[normEnd - 1];
+    if (origStart > lastOrigEnd) {
+      parts.push({ text: text.slice(lastOrigEnd, origStart), match: false });
+    }
+    parts.push({ text: text.slice(origStart, origEnd), match: true });
+    lastOrigEnd = origEnd;
+  }
+
+  if (lastOrigEnd < text.length) {
+    parts.push({ text: text.slice(lastOrigEnd), match: false });
+  }
+  return parts.length ? parts : [{ text, match: false }];
+}
+
+export function formatStats(stats: LibraryStats, mediaType?: LibraryItem['mediaType']): string {
+  const parts: string[] = [];
+  if (stats.pageCount != null && mediaType !== 'text/markdown') {
+    parts.push(`${stats.pageCount.toLocaleString('pt-BR')} ${stats.pageCount === 1 ? 'página' : 'páginas'}`);
+  }
+  parts.push(`${stats.wordCount.toLocaleString('pt-BR')} ${stats.wordCount === 1 ? 'palavra' : 'palavras'}`);
+  parts.push(`${stats.chunkCount.toLocaleString('pt-BR')} ${stats.chunkCount === 1 ? 'trecho' : 'trechos'}`);
+  return parts.join(' · ');
+}
+
+export function versionLabel(versionNumber: number, createdAt?: string): string {
+  const base = `Versão ${versionNumber}`;
+  if (!createdAt) return base;
+  const parsed = new Date(createdAt);
+  if (Number.isNaN(parsed.getTime())) return base;
+  const formatted = new Intl.DateTimeFormat('pt-BR', {
+    dateStyle: 'short',
+    timeStyle: 'short',
+  }).format(parsed);
+  return `${base} · ${formatted}`;
+}
+
+export function safeMarkdownUrl(url: string): string {
+  const trimmed = url.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('#')) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return trimmed;
+    }
+  } catch {
+    return '';
+  }
+  return '';
 }

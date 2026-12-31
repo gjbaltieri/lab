@@ -1,0 +1,429 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
+import {
+  ApiError, downloadVersionFile, errorText, fetchVersionFileBlob, formatStats, versionLabel,
+  type LibraryItem,
+} from './api.ts';
+import { ExtractedChunksView } from './ExtractedChunksView.tsx';
+
+type ViewerMode = 'original' | 'text';
+
+export function PdfViewer({
+  base,
+  item,
+  initialPage,
+  query,
+  onClose,
+  onExpire,
+}: {
+  base: string;
+  item: LibraryItem;
+  initialPage?: number;
+  query: string;
+  onClose: () => void;
+  onExpire: () => void;
+}) {
+  const [mode, setMode] = useState<ViewerMode>('original');
+  const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
+  const [numPages, setNumPages] = useState(0);
+  const [currentPage, setCurrentPage] = useState(initialPage ?? 1);
+  const [pageInput, setPageInput] = useState(String(initialPage ?? 1));
+  const [zoom, setZoom] = useState(1);
+  const [fitWidth, setFitWidth] = useState(true);
+  const [containerWidth, setContainerWidth] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [downloading, setDownloading] = useState(false);
+  const [error, setError] = useState('');
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  const rootRef = useRef<HTMLElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const pageRefs = useRef<Map<number, HTMLDivElement>>(new Map());
+  const canvasRefs = useRef<Map<number, HTMLCanvasElement>>(new Map());
+  const renderTasks = useRef<Map<number, RenderTask>>(new Map());
+  const jumpedInitialRef = useRef(false);
+
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      setIsFullscreen(document.fullscreenElement === rootRef.current);
+    };
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
+  }, []);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const updateWidth = () => setContainerWidth(el.clientWidth);
+    updateWidth();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(updateWidth);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [mode, pdfDoc]);
+
+  useEffect(() => {
+    if (mode !== 'original') return;
+    let active = true;
+    let loadingTask: PDFDocumentLoadingTask | null = null;
+    const controller = new AbortController();
+
+    setLoading(true);
+    setError('');
+    setPdfDoc(null);
+    setNumPages(0);
+    jumpedInitialRef.current = false;
+
+    async function loadPdf() {
+      try {
+        const [pdfjs, workerMod, blob] = await Promise.all([
+          import('pdfjs-dist'),
+          import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
+          fetchVersionFileBlob(base, item, 'inline', controller.signal),
+        ]);
+        if (!active || controller.signal.aborted) return;
+
+        pdfjs.GlobalWorkerOptions.workerSrc = workerMod.default;
+        const buffer = await blob.arrayBuffer();
+        if (!active || controller.signal.aborted) return;
+
+        loadingTask = pdfjs.getDocument({ data: buffer });
+        const doc = await loadingTask.promise;
+        if (!active || controller.signal.aborted) {
+          await loadingTask.destroy();
+          return;
+        }
+        setPdfDoc(doc);
+        setNumPages(doc.numPages);
+        const startPage = initialPage && initialPage >= 1 && initialPage <= doc.numPages ? initialPage : 1;
+        setCurrentPage(startPage);
+        setPageInput(String(startPage));
+      } catch (err) {
+        if (!active || controller.signal.aborted) return;
+        if (err instanceof ApiError && err.status === 401) {
+          onExpire();
+          return;
+        }
+        setError(errorText(err));
+      } finally {
+        if (active && !controller.signal.aborted) setLoading(false);
+      }
+    }
+
+    void loadPdf();
+
+    return () => {
+      active = false;
+      controller.abort();
+      for (const task of renderTasks.current.values()) {
+        task.cancel();
+      }
+      renderTasks.current.clear();
+      if (loadingTask) {
+        void loadingTask.destroy();
+      }
+    };
+  }, [base, item.materialId, item.versionId, mode, onExpire]);
+
+  const scrollToPage = useCallback((pageNum: number, behavior: ScrollBehavior = 'smooth') => {
+    const clamped = Math.max(1, Math.min(numPages || 1, pageNum));
+    setCurrentPage(clamped);
+    setPageInput(String(clamped));
+    const target = pageRefs.current.get(clamped);
+    if (target) {
+      target.scrollIntoView({ behavior, block: 'start' });
+    }
+  }, [numPages]);
+
+  useEffect(() => {
+    if (!pdfDoc || mode !== 'original') return;
+    let cancelled = false;
+
+    async function renderAllPages() {
+      const dpr = window.devicePixelRatio || 1;
+      for (let pageNum = 1; pageNum <= pdfDoc!.numPages; pageNum++) {
+        if (cancelled) return;
+        const canvas = canvasRefs.current.get(pageNum);
+        if (!canvas) continue;
+
+        const existingTask = renderTasks.current.get(pageNum);
+        if (existingTask) {
+          existingTask.cancel();
+          renderTasks.current.delete(pageNum);
+        }
+
+        const page = await pdfDoc!.getPage(pageNum);
+        if (cancelled) return;
+
+        const baseViewport = page.getViewport({ scale: 1 });
+        const availableWidth = Math.max(240, (containerWidth || 720) - 32);
+        const scale = fitWidth ? availableWidth / baseViewport.width : zoom;
+        const viewport = page.getViewport({ scale });
+
+        canvas.width = Math.max(1, Math.floor(viewport.width * dpr));
+        canvas.height = Math.max(1, Math.floor(viewport.height * dpr));
+        canvas.style.width = `${viewport.width}px`;
+        canvas.style.height = `${viewport.height}px`;
+
+        const ctx = canvas.getContext('2d');
+        if (!ctx) continue;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        const task = page.render({ canvasContext: ctx, viewport, canvas });
+        renderTasks.current.set(pageNum, task);
+        try {
+          await task.promise;
+        } catch (err) {
+          const isCancelled = err instanceof Error && err.name === 'RenderingCancelledException';
+          if (!isCancelled && !cancelled) throw err;
+        } finally {
+          if (renderTasks.current.get(pageNum) === task) {
+            renderTasks.current.delete(pageNum);
+          }
+        }
+      }
+    }
+
+    void renderAllPages().then(() => {
+      if (!cancelled && !jumpedInitialRef.current && initialPage && initialPage >= 1 && initialPage <= pdfDoc.numPages) {
+        jumpedInitialRef.current = true;
+        scrollToPage(initialPage, 'auto');
+      }
+    }).catch(err => {
+      if (!cancelled) setError(errorText(err));
+    });
+
+    return () => {
+      cancelled = true;
+      for (const task of renderTasks.current.values()) {
+        task.cancel();
+      }
+      renderTasks.current.clear();
+    };
+  }, [pdfDoc, mode, zoom, fitWidth, containerWidth, initialPage, scrollToPage]);
+
+  useEffect(() => {
+    if (!pdfDoc || !initialPage || mode !== 'original') return;
+    if (jumpedInitialRef.current && initialPage >= 1 && initialPage <= pdfDoc.numPages) {
+      scrollToPage(initialPage, 'smooth');
+    }
+  }, [initialPage, pdfDoc, mode, scrollToPage]);
+
+  useEffect(() => {
+    const root = scrollRef.current;
+    if (!root || !pdfDoc || mode !== 'original' || typeof IntersectionObserver === 'undefined') return;
+
+    const ratios = new Map<number, number>();
+    const observer = new IntersectionObserver(
+      entries => {
+        for (const entry of entries) {
+          const pageAttr = (entry.target as HTMLElement).dataset.page;
+          if (!pageAttr) continue;
+          ratios.set(Number(pageAttr), entry.intersectionRatio);
+        }
+        let bestPage = 0;
+        let bestRatio = 0;
+        for (const [pageNum, ratio] of ratios.entries()) {
+          if (ratio > bestRatio) {
+            bestRatio = ratio;
+            bestPage = pageNum;
+          }
+        }
+        if (bestPage > 0) {
+          setCurrentPage(bestPage);
+          setPageInput(String(bestPage));
+        }
+      },
+      { root, threshold: [0.15, 0.4, 0.7] },
+    );
+
+    for (const el of pageRefs.current.values()) {
+      observer.observe(el);
+    }
+    return () => observer.disconnect();
+  }, [pdfDoc, mode]);
+
+  async function handleDownload() {
+    setDownloading(true);
+    setError('');
+    try {
+      await downloadVersionFile(base, item, item.name);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        onExpire();
+        return;
+      }
+      setError(errorText(err));
+    } finally {
+      setDownloading(false);
+    }
+  }
+
+  async function toggleFullscreen() {
+    const el = rootRef.current;
+    if (!el) return;
+    try {
+      if (document.fullscreenElement === el) {
+        await document.exitFullscreen();
+      } else {
+        await el.requestFullscreen();
+      }
+    } catch {
+      // Ignora rejeição caso o navegador bloqueie tela cheia.
+    }
+  }
+
+  function applyPageInput(value: string) {
+    setPageInput(value);
+    const parsed = Number.parseInt(value, 10);
+    if (!Number.isNaN(parsed) && parsed >= 1 && parsed <= numPages) {
+      scrollToPage(parsed, 'smooth');
+    }
+  }
+
+  return (
+    <section ref={rootRef} className="panel viewer-panel" aria-label={`Leitor de PDF: ${item.name}`}>
+      <div className="between viewer-header">
+        <div>
+          <p className="eyebrow">Documento PDF</p>
+          <h2>{item.name}</h2>
+          <small>{versionLabel(item.versionNumber, item.createdAt)} · {formatStats(item.stats, item.mediaType)}</small>
+        </div>
+        <div className="row viewer-actions">
+          <button
+            type="button"
+            className={mode === 'original' ? '' : 'secondary'}
+            aria-pressed={mode === 'original'}
+            onClick={() => setMode('original')}
+          >
+            Original
+          </button>
+          <button
+            type="button"
+            className={mode === 'text' ? '' : 'secondary'}
+            aria-pressed={mode === 'text'}
+            onClick={() => setMode('text')}
+          >
+            Texto extraído
+          </button>
+          <button
+            type="button"
+            className="secondary"
+            disabled={downloading}
+            onClick={() => void handleDownload()}
+          >
+            {downloading ? 'Baixando…' : 'Baixar original'}
+          </button>
+          <button type="button" className="plain" onClick={onClose}>Fechar leitor</button>
+        </div>
+      </div>
+
+      {mode === 'original' && (
+        <div className="viewer-toolbar" role="toolbar" aria-label="Controles do leitor de PDF">
+          <div className="row">
+            <button
+              type="button"
+              className="secondary"
+              disabled={!numPages || currentPage <= 1}
+              onClick={() => scrollToPage(currentPage - 1)}
+            >
+              Anterior
+            </button>
+            <label className="page-jump">
+              Página
+              <input
+                type="number"
+                min={1}
+                max={Math.max(1, numPages)}
+                value={pageInput}
+                disabled={!numPages}
+                onChange={e => applyPageInput(e.target.value)}
+                aria-label="Número da página"
+              />
+              <span>de {numPages || '—'}</span>
+            </label>
+            <button
+              type="button"
+              className="secondary"
+              disabled={!numPages || currentPage >= numPages}
+              onClick={() => scrollToPage(currentPage + 1)}
+            >
+              Próxima
+            </button>
+          </div>
+          <div className="row">
+            <button
+              type="button"
+              className="secondary"
+              aria-label="Diminuir zoom"
+              disabled={!numPages}
+              onClick={() => { setFitWidth(false); setZoom(z => Math.max(0.5, Number((z - 0.25).toFixed(2)))); }}
+            >
+              -
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              disabled={!numPages}
+              onClick={() => { setFitWidth(false); setZoom(1); }}
+            >
+              100%
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              aria-label="Aumentar zoom"
+              disabled={!numPages}
+              onClick={() => { setFitWidth(false); setZoom(z => Math.min(3, Number((z + 0.25).toFixed(2)))); }}
+            >
+              +
+            </button>
+            <button
+              type="button"
+              className={fitWidth ? '' : 'secondary'}
+              aria-pressed={fitWidth}
+              disabled={!numPages}
+              onClick={() => setFitWidth(true)}
+            >
+              Ajustar à largura
+            </button>
+            <button type="button" className="secondary" onClick={() => void toggleFullscreen()}>
+              {isFullscreen ? 'Sair da tela cheia' : 'Tela cheia'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {error && <p role="alert">{error}</p>}
+      {mode === 'original' ? (
+        <div ref={scrollRef} className="pdf-pages" aria-label="Páginas do PDF">
+          {loading && <p role="status">Carregando PDF original…</p>}
+          {pdfDoc && Array.from({ length: numPages }, (_, index) => {
+            const pageNum = index + 1;
+            return (
+              <div
+                key={pageNum}
+                data-page={pageNum}
+                ref={el => {
+                  if (el) pageRefs.current.set(pageNum, el);
+                  else pageRefs.current.delete(pageNum);
+                }}
+                className="pdf-page-frame"
+              >
+                <span className="pdf-page-label">Página {pageNum}</span>
+                <canvas
+                  ref={el => {
+                    if (el) canvasRefs.current.set(pageNum, el);
+                    else canvasRefs.current.delete(pageNum);
+                  }}
+                />
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <ExtractedChunksView base={base} item={item} query={query} onExpire={onExpire} />
+      )}
+    </section>
+  );
+}

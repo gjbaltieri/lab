@@ -2,15 +2,16 @@
 import os
 import re
 import unicodedata
+import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Literal
 from uuid import UUID, uuid4
 
 import psycopg
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
@@ -150,17 +151,25 @@ def mount_materials(app: FastAPI, database_url: str, authorize: Callable) -> Non
             raise problem(401, "SESSION_EXPIRED", "Sessão expirada.")
         return Materials(database_url, directory, collection, owner), expires
 
-    def user_response(request: Request, payload, expires: datetime, *, status=200, headers=None):
-        response = JSONResponse(payload, status_code=status, headers=headers)
+    def _set_session_cookie(response: Response, request: Request, expires: datetime) -> Response:
         ttl = max(0, int((expires - datetime.now(timezone.utc)).total_seconds()))
         response.set_cookie(SESSION, request.cookies[SESSION], max_age=ttl, expires=expires.astimezone(timezone.utc),
                             path="/", httponly=True, secure=secure, samesite="lax")
         return response
 
+    def user_response(request: Request, payload, expires: datetime, *, status=200, headers=None):
+        response = JSONResponse(payload, status_code=status, headers=headers)
+        return _set_session_cookie(response, request, expires)
+
     @app.get(ROOT + "/materials")
     def list_materials(collection_id: UUID, request: Request):
         repo, expires = access(request, collection_id, "READ", "USER", uuid4())
         return user_response(request, repo.current(), expires)
+
+    @app.get(ROOT + "/library")
+    def get_collection_library(collection_id: UUID, request: Request):
+        repo, expires = access(request, collection_id, "READ", "USER", uuid4())
+        return user_response(request, {"items": repo.library()}, expires)
 
     @app.post(ROOT + "/materials")
     async def upload(collection_id: UUID, request: Request):
@@ -187,6 +196,50 @@ def mount_materials(app: FastAPI, database_url: str, authorize: Callable) -> Non
         repo, expires = access(request, collection_id, "READ", "USER", uuid4())
         return user_response(request, {"modeUsed": "LEXICAL", "results": repo.search(payload.query)}, expires)
 
+    @app.get(VERSION + "/file")
+    def get_version_file(
+        collection_id: UUID,
+        material_id: UUID,
+        version_id: UUID,
+        request: Request,
+        disposition: Literal["inline", "attachment"] = "inline",
+    ):
+        interaction = uuid4()
+        repo, _ = access(request, collection_id, "READ", "BACKGROUND", interaction)
+        repo.version_file(material_id, version_id, read_content=False)
+        confirmed, expires = access(request, collection_id, "READ", "USER", interaction)
+        if confirmed.owner_id != repo.owner_id:
+            raise Missing
+        name, media_type, data = confirmed.version_file(material_id, version_id, read_content=True)
+        content_type = "application/pdf" if media_type == "application/pdf" else "text/markdown; charset=utf-8"
+        safe_ascii = re.sub(r'[^A-Za-z0-9._ -]', '_', name).strip() or "material"
+        encoded_utf8 = urllib.parse.quote(name, safe="")
+        headers = {
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "no-store",
+            "Content-Disposition": f'{disposition}; filename="{safe_ascii}"; filename*=UTF-8\'\'{encoded_utf8}',
+        }
+        if disposition == "inline":
+            headers["Content-Security-Policy"] = "sandbox"
+        return _set_session_cookie(Response(content=data, media_type=content_type, headers=headers), request, expires)
+
+    @app.get(VERSION + "/chunks")
+    def list_version_chunks(
+        collection_id: UUID,
+        material_id: UUID,
+        version_id: UUID,
+        request: Request,
+        offset: int = Query(default=0, ge=0),
+        limit: int = Query(default=20, ge=1, le=50),
+    ):
+        interaction = uuid4()
+        repo, _ = access(request, collection_id, "READ", "BACKGROUND", interaction)
+        repo.version_chunks(material_id, version_id, offset, limit)
+        confirmed, expires = access(request, collection_id, "READ", "USER", interaction)
+        if confirmed.owner_id != repo.owner_id:
+            raise Missing
+        return user_response(request, confirmed.version_chunks(material_id, version_id, offset, limit), expires)
+
     @app.get(VERSION + "/chunks/{chunk_id}")
     def get_chunk(collection_id: UUID, material_id: UUID, version_id: UUID, chunk_id: UUID, request: Request):
         interaction = uuid4()
@@ -197,6 +250,26 @@ def mount_materials(app: FastAPI, database_url: str, authorize: Callable) -> Non
             raise Missing
         # Revalidar o vínculo após a confirmação para excluir remoções concorrentes.
         return user_response(request, confirmed.chunk(material_id, version_id, chunk_id), expires)
+
+    @app.get(VERSION + "/chunks/{chunk_id}/context")
+    def get_chunk_context(
+        collection_id: UUID,
+        material_id: UUID,
+        version_id: UUID,
+        chunk_id: UUID,
+        request: Request,
+        before: int = Query(default=1, ge=0, le=3),
+        after: int = Query(default=1, ge=0, le=3),
+    ):
+        interaction = uuid4()
+        repo, _ = access(request, collection_id, "READ", "BACKGROUND", interaction)
+        repo.chunk_context(material_id, version_id, chunk_id, before, after)
+        confirmed, expires = access(request, collection_id, "READ", "USER", interaction)
+        if confirmed.owner_id != repo.owner_id:
+            raise Missing
+        return user_response(
+            request, confirmed.chunk_context(material_id, version_id, chunk_id, before, after), expires
+        )
 
     @app.delete(ROOT + "/materials/{material_id}")
     def delete(collection_id: UUID, material_id: UUID, request: Request):

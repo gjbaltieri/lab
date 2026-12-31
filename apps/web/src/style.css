@@ -65,12 +65,48 @@ summary { cursor: pointer; font-size: .92rem; }
 .badge { display: inline-block; font-size: .86rem; font-weight: bold; border-radius: 2rem; padding: .25rem .65rem; background: #fff0bf; color: #715515; margin: .5rem 0; }
 .READY { background: #ddf0db; color: var(--green); }
 .FAILED { background: #ffede3; color: #8a221a; }
+mark { background: #fff0bf; color: #173e36; padding: 0 .16em; border-radius: 4px; }
+.terms-block { margin-top: .55rem; }
+.terms-list { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .35rem; }
+.term-chip { min-height: 32px; padding: .25rem .7rem; font-size: .85rem; font-weight: 600; border-radius: 999px; background: #e7eee2; color: #173e36; border: 1px solid var(--line); }
+.term-chip:hover { background: #d8e6d0; filter: none; }
+.document-actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; justify-content: flex-end; }
+.result-head { margin-top: 0; }
+.result-actions { margin-top: .75rem; flex-wrap: wrap; }
+.chunk-context { display: grid; gap: .75rem; margin: .6rem 0; }
+.context-neighbor { padding-left: .8rem; border-left: 2px solid var(--line); }
+.muted-context { color: #50655f; }
+.context-target { padding: .6rem .8rem; border-left: 3px solid var(--green); background: #f7f6ee; border-radius: 0 8px 8px 0; }
+.viewer-panel { display: grid; gap: 1rem; }
+.viewer-panel:fullscreen { background: #f7f6ee; padding: 1.25rem; overflow: hidden; height: 100vh; grid-template-rows: auto auto 1fr; }
+.viewer-header { margin-top: 0; flex-wrap: wrap; }
+.viewer-actions { flex-wrap: wrap; }
+.viewer-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .75rem; padding: .75rem; background: #f7f6ee; border: 1px solid var(--line); border-radius: 12px; }
+.page-jump { display: inline-flex; align-items: center; gap: .45rem; font-weight: 600; }
+.page-jump input { width: 4.5rem; margin-top: 0; text-align: center; min-height: 38px; padding: .35rem .5rem; }
+.pdf-pages { max-height: 75vh; overflow: auto; display: grid; justify-items: center; gap: 1rem; padding: 1rem; background: #e7eee2; border-radius: 12px; border: 1px solid var(--line); }
+.viewer-panel:fullscreen .pdf-pages { max-height: none; height: 100%; }
+.pdf-page-frame { display: grid; justify-items: center; gap: .35rem; }
+.pdf-page-label { font-size: .82rem; font-weight: 600; color: #50655f; }
+.pdf-page-frame canvas { background: white; box-shadow: 0 4px 18px #173e3618; border-radius: 4px; max-width: 100%; height: auto; }
+.markdown-body { max-height: 72vh; overflow: auto; padding: 1.2rem; background: white; border: 1px solid var(--line); border-radius: 12px; }
+.markdown-body h1, .markdown-body h2, .markdown-body h3 { font-family: Georgia, serif; margin-top: 1.2em; margin-bottom: .45em; }
+.markdown-body h1 { font-size: 1.7rem; }
+.markdown-body h2 { font-size: 1.35rem; }
+.markdown-body pre { background: #f7f6ee; padding: .85rem; border-radius: 8px; overflow-x: auto; }
+.markdown-body code { background: #f7f6ee; padding: .1rem .3rem; border-radius: 4px; }
+.markdown-body blockquote { border-left: 3px solid var(--green); margin: .8rem 0; padding-left: .9rem; color: #415b52; }
+.markdown-body a { color: var(--green); }
+.md-img-placeholder { display: inline-block; padding: .2rem .55rem; background: #fff0bf; color: #715515; border-radius: 6px; font-size: .88rem; }
+.extracted-chunks { display: grid; gap: .8rem; max-height: 72vh; overflow: auto; }
+.viewer-pagination { margin-top: 0; flex-wrap: wrap; }
+.chunk-card { padding: .85rem 1rem; background: #f7f6ee; border: 1px solid var(--line); border-radius: 10px; }
 @media (max-width: 760px) {
   .access, .library { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
   .books { display: none; }
   .intro { font-size: 1rem; margin-top: .8rem; }
   .row, .document { display: grid; grid-template-columns: minmax(0, 1fr); gap: .65rem; }
-  .document > button { justify-self: start; }
+  .document > button, .document-actions { justify-self: start; justify-content: flex-start; }
   .library aside { padding-bottom: 1rem; border-bottom: 1px solid var(--line); }
   nav { max-height: 13rem; overflow: auto; padding: .4rem; }
   .brand { font-size: 1.15rem; }

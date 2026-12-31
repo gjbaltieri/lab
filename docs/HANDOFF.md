@@ -519,3 +519,22 @@ Gustavo aceitou a `T-007` e autorizou o merge na `main`, a atualização documen
 - **Integração realizada:** merge de `codex/t-007-materials` (`8edd3468d4bcd97e8c87587325ffabb9225edd98`) e `gemini/t-007-final-review` (`8c36556cb3937277ea19a17dee5e7029c16fd5f4`) na `main`, preservando os registros do Codex e do Antigravity (incluindo a referência à revisão anterior `61add4b`).
 - **Documentação atualizada:** [TASKS.md](TASKS.md) (`T-007` = `DONE`, `T-008` mantida em `TODO` e sugestões `T007-S1`..`T007-S8` preservadas), [CHANGELOG.md](CHANGELOG.md) (seção `0.6`) e este [HANDOFF.md](HANDOFF.md).
 - **Orçamento e escopo:** orçamento R$ 0 preservado; `T-008` não iniciada.
+
+## 31/12/2026 — T-007.1 — Gemini / Antigravity — entrega para revisão independente
+
+Implementação da **T-007.1 — Experiência de leitura e exploração de materiais** na branch `gemini/t-007-1-reading-ux` (worktree `mentorestudos-t-007-1`, base `d51424a`), aguardando revisão independente do OpenAI Codex (sem merge em `main`, sem início da `T-008`, orçamento R$ 0 preservado).
+
+### Subagentes acionados
+- **Backend Engineer (`a1d356e-631b-4a0e-ac61-cb39bbb5878e`):** migração `003_reading_ux.sql`, estatísticas/termos frequentes em `extract.py`, reconstrução determinística preservando `chunks.id` em `jobs.py`, endpoints `getCollectionLibrary`, `getVersionFile`, `listVersionChunks` e `getChunkContext` em `materials.py`/`routes.py`, além de `test_reading_ux.py`.
+- **Frontend Engineer (`3b67207f-96ed-4cac-aea5-dcb2530c9e3d`):** leitor de PDF original completo com `pdfjs-dist` (`PdfViewer.tsx` em `<canvas>` com rolagem contínua, salto de página, zoom, tela cheia, download e alternância para `Texto extraído`), leitor de Markdown formatado com `react-markdown` sem `rehype-raw` e bloqueio de carregamento automático de recursos externos (`MarkdownViewer.tsx`), destaque `<mark>` seguro (`HighlightedText.tsx`), chips de termos frequentes, estatísticas, contexto de trechos e remoção de UUIDs da UI principal (`Materials.tsx`, `api.ts`, `style.css`).
+- **QA Engineer (`2d16c57f-8f29-4a86-87d7-3636bc8c6e0c`):** revisão estática independente sem bloqueadores.
+- **Browser (`e802a3bb-d878-470b-b84f-42283c2fea80`):** validação visual ponta a ponta em pilha Compose isolada (`http://127.0.0.1:18150/`).
+
+### Evidências executadas após a última edição
+- `contracts/Test-Contracts.ps1`: exit `0` (`27` operações HTTP, `5` exemplos RabbitMQ; aviso de validação parcial em PowerShell < 7.5).
+- `node --test services/study/tests/study.test.ts`: exit `0` (**8/8** passaram).
+- `npm --prefix apps/web run typecheck`: exit `0`.
+- `npm --prefix apps/web test`: exit `0` (**15/15** passaram).
+- `npm --prefix apps/web run build`: exit `0` (executado após alteração em `apps/web/Dockerfile` que também adicionou `mjs` em `/etc/nginx/mime.types`).
+- `python -m unittest discover -s tests -v` (em `services/knowledge` via imagem `gaplab-t007-1-knowledge-api:latest`): exit `0` (**52/52** passaram).
+- **Navegador real (`http://127.0.0.1:18150/`):** validados modo demo (`Como estudar.md`), cadastro/coleção, upload de PDF de 3 páginas com gráfico vetorial e tabela + Markdown com imagem externa (`0` requisições a `example.com` e link `javascript:` bloqueado), busca com `<mark>`, `Abrir trecho` com contexto, `Abrir na página 2` abrindo o `<canvas>` do PDF.js diretamente na página 2, rolagem contínua, zoom (`+`/`-`/`Ajustar à largura`), botão `Tela cheia`, `Texto extraído` e `Baixar original`. Estado `IN_REVIEW`.

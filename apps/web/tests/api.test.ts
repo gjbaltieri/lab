@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
-import { ApiError, request, followVersion, upload, locationLabel, retryDelay } from '../src/api.ts';
+import {
+  ApiError, request, followVersion, upload, locationLabel, retryDelay,
+  highlightParts, formatStats, versionLabel, safeMarkdownUrl,
+} from '../src/api.ts';
 
 const pending = {
   materialId: 'material', versionId: 'version', name: 'notas.md',
@@ -100,4 +103,59 @@ test('mantém o nome e o tipo esperados no FormData e rejeita formatos inválido
 test('página e seção são referências distintas', () => {
   assert.equal(locationLabel({ page: 2 }), 'Página 2');
   assert.equal(locationLabel({ section: 'Método' }), 'Seção · Método');
+});
+
+test('highlightParts realiza busca insensível a acentos, escapa regex e preserva <script> literal', () => {
+  const accented = highlightParts('Ação de revisão em educação básica', 'acao educacao');
+  assert.deepEqual(
+    accented.filter(p => p.match).map(p => p.text),
+    ['Ação', 'educação'],
+  );
+  assert.equal(accented.map(p => p.text).join(''), 'Ação de revisão em educação básica');
+
+  const regexChars = highlightParts('Uso de C++ (teste) [1] na prática', 'c++ (teste) [1]');
+  assert.deepEqual(
+    regexChars.filter(p => p.match).map(p => p.text),
+    ['C++', '(teste)', '[1]'],
+  );
+
+  const xss = highlightParts('Texto <script>alert(1)</script> seguro', '<script>');
+  assert.deepEqual(xss, [
+    { text: 'Texto ', match: false },
+    { text: '<script>', match: true },
+    { text: 'alert(1)</script> seguro', match: false },
+  ]);
+
+  assert.deepEqual(highlightParts('Sem consulta', '   '), [{ text: 'Sem consulta', match: false }]);
+});
+
+test('formatStats formata páginas, palavras e trechos para PDF e Markdown', () => {
+  assert.equal(
+    formatStats({ pageCount: 12, wordCount: 1450, chunkCount: 18 }, 'application/pdf'),
+    '12 páginas · 1.450 palavras · 18 trechos',
+  );
+  assert.equal(
+    formatStats({ pageCount: 1, wordCount: 1, chunkCount: 1 }, 'application/pdf'),
+    '1 página · 1 palavra · 1 trecho',
+  );
+  assert.equal(
+    formatStats({ wordCount: 320, chunkCount: 5 }, 'text/markdown'),
+    '320 palavras · 5 trechos',
+  );
+});
+
+test('versionLabel formata versão e data em pt-BR sem expor UUID', () => {
+  const label = versionLabel(3, '2026-04-10T14:30:00Z');
+  assert.match(label, /^Versão 3 · \d{2}\/\d{2}\/\d{2,4}/);
+  assert.equal(versionLabel(2), 'Versão 2');
+});
+
+test('safeMarkdownUrl permite apenas http, https e âncoras #', () => {
+  assert.equal(safeMarkdownUrl('https://exemplo.com/guia'), 'https://exemplo.com/guia');
+  assert.equal(safeMarkdownUrl('http://localhost:8080/doc'), 'http://localhost:8080/doc');
+  assert.equal(safeMarkdownUrl('#secao-2'), '#secao-2');
+  assert.equal(safeMarkdownUrl('javascript:alert(1)'), '');
+  assert.equal(safeMarkdownUrl('  JAVASCRIPT:alert(1)  '), '');
+  assert.equal(safeMarkdownUrl('data:text/html,<script>alert(1)</script>'), '');
+  assert.equal(safeMarkdownUrl('/caminho/relativo'), '');
 });
