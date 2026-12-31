@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ApiError, downloadVersionFile, errorText, followVersion, formatStats,
+  ApiError, centerExcerpt, downloadVersionFile, errorText, followVersion, formatStats,
   getChunkContext, getCollectionLibrary, locationLabel, post, request, upload, versionLabel,
   type ChunkContext, type Collection, type Hit, type LibraryItem, type Material,
 } from './api.ts';
@@ -61,7 +61,7 @@ export function Materials({ collection, expire }: { collection: Collection; expi
   const [context, setContext] = useState<ChunkContext>();
   const [openingChunkId, setOpeningChunkId] = useState('');
   const [downloadingId, setDownloadingId] = useState('');
-  const [viewer, setViewer] = useState<{ item: LibraryItem; initialPage?: number } | null>(null);
+  const [viewer, setViewer] = useState<{ item: LibraryItem; initialPage?: number; highlightQuery?: string } | null>(null);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -210,7 +210,7 @@ export function Materials({ collection, expire }: { collection: Collection; expi
     const material = items.find(m => m.materialId === hit.source.materialId);
     if (!material) return;
     const initialPage = 'page' in hit.location ? hit.location.page : undefined;
-    setViewer({ item: material, initialPage });
+    setViewer({ item: material, initialPage, highlightQuery: submittedQuery });
   }
 
   return (
@@ -262,6 +262,7 @@ export function Materials({ collection, expire }: { collection: Collection; expi
             item={viewer.item}
             initialPage={viewer.initialPage}
             query={submittedQuery}
+            highlightQuery={viewer.highlightQuery}
             onClose={() => setViewer(null)}
             onExpire={expire}
           />
@@ -287,19 +288,22 @@ export function Materials({ collection, expire }: { collection: Collection; expi
             const expanded = context?.target.source.chunkId === hit.source.chunkId;
             const isOpening = openingChunkId === hit.source.chunkId;
             const result = expanded ? context.target : hit;
-            const excerptText = !expanded && result.text.length > 320
-              ? result.text.slice(0, 320) + '…'
-              : result.text;
+            const excerptText = expanded
+              ? result.text
+              : centerExcerpt(result.text, submittedQuery);
+            const materialName = material?.name ?? 'Material';
+            const versionText = material
+              ? (material.versionId === result.source.versionId
+                ? `Versão ${material.versionNumber}`
+                : 'Versão anterior')
+              : null;
+            const headerLabel = [materialName, versionText, locationLabel(result.location)]
+              .filter(Boolean)
+              .join(' · ');
 
             return (
               <article key={hit.source.chunkId} className="panel result">
-                <div className="between result-head">
-                  <strong>{material?.name ?? 'Material'}</strong>
-                  {material && (
-                    <small>{versionLabel(material.versionNumber, material.createdAt)}</small>
-                  )}
-                </div>
-                <p className="reference">{locationLabel(result.location)}</p>
+                <p className="reference result-head">{headerLabel}</p>
 
                 {expanded ? (
                   <div className="chunk-context">

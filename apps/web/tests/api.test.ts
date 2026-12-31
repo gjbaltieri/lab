@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
 import {
   ApiError, request, followVersion, upload, locationLabel, retryDelay,
-  highlightParts, formatStats, versionLabel, safeMarkdownUrl,
+  highlightParts, centerExcerpt, formatStats, versionLabel, safeMarkdownUrl,
 } from '../src/api.ts';
 
 const pending = {
@@ -158,4 +158,23 @@ test('safeMarkdownUrl permite apenas http, https e âncoras #', () => {
   assert.equal(safeMarkdownUrl('  JAVASCRIPT:alert(1)  '), '');
   assert.equal(safeMarkdownUrl('data:text/html,<script>alert(1)</script>'), '');
   assert.equal(safeMarkdownUrl('/caminho/relativo'), '');
+});
+
+test('centerExcerpt centraliza trecho ao redor da ocorrência, ignora acentos e trata ausência de match', () => {
+  const prefix = 'Introdução longa repetida sobre fundamentos teóricos da disciplina. '.repeat(9);
+  const longText = `${prefix}Aqui surge educação inclusiva como eixo principal. ${'Complemento final do texto. '.repeat(4)}`;
+  assert.ok(longText.length > 500);
+
+  const centered = centerExcerpt(longText, 'educacao', 160);
+  assert.ok(centered.startsWith('…'));
+  assert.ok(centered.endsWith('…'));
+  assert.ok(centered.includes('educação inclusiva'));
+  assert.ok(centered.length <= 165);
+
+  const noMatch = centerExcerpt(longText, 'termoinexistente', 120);
+  assert.ok(!noMatch.startsWith('…'));
+  assert.ok(noMatch.endsWith('…'));
+  assert.ok(noMatch.startsWith('Introdução longa'));
+
+  assert.equal(centerExcerpt('Texto curto.', 'curto', 340), 'Texto curto.');
 });

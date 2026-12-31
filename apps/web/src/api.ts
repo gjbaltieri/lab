@@ -212,10 +212,10 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-export function highlightParts(text: string, query: string): Array<{ text: string; match: boolean }> {
+function findNormalizedMatches(text: string, query: string): Array<{ start: number; end: number }> {
   if (!text) return [];
   const rawTerms = query.trim().split(/\s+/).map(stripDiacritics).filter(Boolean);
-  if (!rawTerms.length) return [{ text, match: false }];
+  if (!rawTerms.length) return [];
 
   const uniqueTerms = Array.from(new Set(rawTerms)).sort((a, b) => b.length - a.length);
   const pattern = new RegExp(uniqueTerms.map(escapeRegExp).join('|'), 'g');
@@ -241,26 +241,75 @@ export function highlightParts(text: string, query: string): Array<{ text: strin
   }
 
   const normText = normChars.join('');
-  const parts: Array<{ text: string; match: boolean }> = [];
-  let lastOrigEnd = 0;
-
+  const ranges: Array<{ start: number; end: number }> = [];
   for (const m of normText.matchAll(pattern)) {
     const normStart = m.index ?? 0;
     const normEnd = normStart + m[0].length;
     if (normEnd <= normStart) continue;
-    const origStart = origStarts[normStart];
-    const origEnd = origEnds[normEnd - 1];
-    if (origStart > lastOrigEnd) {
-      parts.push({ text: text.slice(lastOrigEnd, origStart), match: false });
+    ranges.push({ start: origStarts[normStart], end: origEnds[normEnd - 1] });
+  }
+  return ranges;
+}
+
+export function highlightParts(text: string, query: string): Array<{ text: string; match: boolean }> {
+  if (!text) return [];
+  const matches = findNormalizedMatches(text, query);
+  if (!matches.length) return [{ text, match: false }];
+
+  const parts: Array<{ text: string; match: boolean }> = [];
+  let lastOrigEnd = 0;
+
+  for (const { start, end } of matches) {
+    if (start > lastOrigEnd) {
+      parts.push({ text: text.slice(lastOrigEnd, start), match: false });
     }
-    parts.push({ text: text.slice(origStart, origEnd), match: true });
-    lastOrigEnd = origEnd;
+    parts.push({ text: text.slice(start, end), match: true });
+    lastOrigEnd = end;
   }
 
   if (lastOrigEnd < text.length) {
     parts.push({ text: text.slice(lastOrigEnd), match: false });
   }
   return parts.length ? parts : [{ text, match: false }];
+}
+
+export function centerExcerpt(text: string, query: string, maxLength = 340): string {
+  if (!text || text.length <= maxLength) return text;
+  const matches = findNormalizedMatches(text, query);
+  if (!matches.length) {
+    let end = maxLength;
+    if (end < text.length && !/\s/.test(text[end])) {
+      const lastSpace = text.lastIndexOf(' ', end);
+      if (lastSpace > Math.floor(maxLength * 0.6)) end = lastSpace;
+    }
+    return text.slice(0, end).trimEnd() + '…';
+  }
+
+  const first = matches[0];
+  const mid = Math.floor((first.start + first.end) / 2);
+  let start = Math.max(0, mid - Math.floor(maxLength / 2));
+  let end = start + maxLength;
+  if (end > text.length) {
+    end = text.length;
+    start = Math.max(0, end - maxLength);
+  }
+  if (start > first.start) {
+    start = Math.max(0, first.start - 20);
+    end = Math.min(text.length, start + maxLength);
+  }
+
+  if (start > 0 && !/\s/.test(text[start - 1]) && !/\s/.test(text[start])) {
+    const nextSpace = text.indexOf(' ', start);
+    if (nextSpace !== -1 && nextSpace < first.start) start = nextSpace + 1;
+  }
+  if (end < text.length && !/\s/.test(text[end - 1]) && !/\s/.test(text[end])) {
+    const prevSpace = text.lastIndexOf(' ', end);
+    if (prevSpace >= first.end) end = prevSpace;
+  }
+
+  const prefix = start > 0 ? '…' : '';
+  const suffix = end < text.length ? '…' : '';
+  return prefix + text.slice(start, end).trim() + suffix;
 }
 
 export function formatStats(stats: LibraryStats, mediaType?: LibraryItem['mediaType']): string {

@@ -1,18 +1,40 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
+import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask, TextLayer } from 'pdfjs-dist';
 import {
-  ApiError, downloadVersionFile, errorText, fetchVersionFileBlob, formatStats, versionLabel,
+  ApiError, downloadVersionFile, errorText, fetchVersionFileBlob, formatStats, highlightParts, versionLabel,
   type LibraryItem,
 } from './api.ts';
 import { ExtractedChunksView } from './ExtractedChunksView.tsx';
 
 type ViewerMode = 'original' | 'text';
 
+function applyTextLayerHighlights(container: HTMLElement, query: string) {
+  if (!query.trim()) return;
+  for (const span of container.querySelectorAll('span')) {
+    const raw = span.textContent ?? '';
+    if (!raw) continue;
+    const parts = highlightParts(raw, query);
+    if (!parts.some(p => p.match)) continue;
+    span.textContent = '';
+    for (const part of parts) {
+      if (part.match) {
+        const mark = document.createElement('mark');
+        mark.className = 'pdf-match';
+        mark.textContent = part.text;
+        span.appendChild(mark);
+      } else {
+        span.appendChild(document.createTextNode(part.text));
+      }
+    }
+  }
+}
+
 export function PdfViewer({
   base,
   item,
   initialPage,
   query,
+  highlightQuery,
   onClose,
   onExpire,
 }: {
@@ -20,6 +42,7 @@ export function PdfViewer({
   item: LibraryItem;
   initialPage?: number;
   query: string;
+  highlightQuery?: string;
   onClose: () => void;
   onExpire: () => void;
 }) {
@@ -40,7 +63,10 @@ export function PdfViewer({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const pageRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const canvasRefs = useRef<Map<number, HTMLCanvasElement>>(new Map());
+  const textLayerRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const renderTasks = useRef<Map<number, RenderTask>>(new Map());
+  const textLayerTasks = useRef<Map<number, TextLayer>>(new Map());
+  const pdfjsRef = useRef<typeof import('pdfjs-dist') | null>(null);
   const jumpedInitialRef = useRef(false);
 
   useEffect(() => {
@@ -83,6 +109,7 @@ export function PdfViewer({
         ]);
         if (!active || controller.signal.aborted) return;
 
+        pdfjsRef.current = pdfjs;
         pdfjs.GlobalWorkerOptions.workerSrc = workerMod.default;
         const buffer = await blob.arrayBuffer();
         if (!active || controller.signal.aborted) return;
@@ -119,6 +146,10 @@ export function PdfViewer({
         task.cancel();
       }
       renderTasks.current.clear();
+      for (const tl of textLayerTasks.current.values()) {
+        tl.cancel();
+      }
+      textLayerTasks.current.clear();
       if (loadingTask) {
         void loadingTask.destroy();
       }
@@ -135,21 +166,43 @@ export function PdfViewer({
     }
   }, [numPages]);
 
+  const scrollToOccurrenceOrPage = useCallback((pageNum: number, behavior: ScrollBehavior = 'smooth') => {
+    const clamped = Math.max(1, Math.min(numPages || 1, pageNum));
+    setCurrentPage(clamped);
+    setPageInput(String(clamped));
+    const pageEl = pageRefs.current.get(clamped);
+    const firstMatch = pageEl?.querySelector('mark.pdf-match');
+    if (firstMatch) {
+      firstMatch.scrollIntoView({ block: 'center', behavior });
+    } else if (pageEl) {
+      pageEl.scrollIntoView({ block: 'start', behavior });
+    }
+  }, [numPages]);
+
   useEffect(() => {
     if (!pdfDoc || mode !== 'original') return;
     let cancelled = false;
+    const activeHighlight = highlightQuery ?? '';
 
     async function renderAllPages() {
+      const pdfjs = pdfjsRef.current ?? await import('pdfjs-dist');
+      pdfjsRef.current = pdfjs;
       const dpr = window.devicePixelRatio || 1;
       for (let pageNum = 1; pageNum <= pdfDoc!.numPages; pageNum++) {
         if (cancelled) return;
         const canvas = canvasRefs.current.get(pageNum);
+        const textLayerDiv = textLayerRefs.current.get(pageNum);
         if (!canvas) continue;
 
         const existingTask = renderTasks.current.get(pageNum);
         if (existingTask) {
           existingTask.cancel();
           renderTasks.current.delete(pageNum);
+        }
+        const existingTextLayer = textLayerTasks.current.get(pageNum);
+        if (existingTextLayer) {
+          existingTextLayer.cancel();
+          textLayerTasks.current.delete(pageNum);
         }
 
         const page = await pdfDoc!.getPage(pageNum);
@@ -181,13 +234,41 @@ export function PdfViewer({
             renderTasks.current.delete(pageNum);
           }
         }
+
+        if (cancelled || !textLayerDiv) continue;
+        textLayerDiv.innerHTML = '';
+        textLayerDiv.style.width = `${viewport.width}px`;
+        textLayerDiv.style.height = `${viewport.height}px`;
+        textLayerDiv.style.setProperty('--scale-factor', String(viewport.scale));
+
+        const textLayer = new pdfjs.TextLayer({
+          textContentSource: page.streamTextContent(),
+          container: textLayerDiv,
+          viewport,
+        });
+        textLayerTasks.current.set(pageNum, textLayer);
+        try {
+          await textLayer.render();
+          if (!cancelled && activeHighlight) {
+            applyTextLayerHighlights(textLayerDiv, activeHighlight);
+          }
+        } catch (err) {
+          const isCancelled = err instanceof Error && err.name === 'AbortException';
+          if (!isCancelled && !cancelled) {
+            // Ignora falha pontual na camada de texto para não bloquear a visualização do canvas.
+          }
+        } finally {
+          if (textLayerTasks.current.get(pageNum) === textLayer) {
+            textLayerTasks.current.delete(pageNum);
+          }
+        }
       }
     }
 
     void renderAllPages().then(() => {
       if (!cancelled && !jumpedInitialRef.current && initialPage && initialPage >= 1 && initialPage <= pdfDoc.numPages) {
         jumpedInitialRef.current = true;
-        scrollToPage(initialPage, 'auto');
+        scrollToOccurrenceOrPage(initialPage, 'smooth');
       }
     }).catch(err => {
       if (!cancelled) setError(errorText(err));
@@ -199,15 +280,19 @@ export function PdfViewer({
         task.cancel();
       }
       renderTasks.current.clear();
+      for (const tl of textLayerTasks.current.values()) {
+        tl.cancel();
+      }
+      textLayerTasks.current.clear();
     };
-  }, [pdfDoc, mode, zoom, fitWidth, containerWidth, initialPage, scrollToPage]);
+  }, [pdfDoc, mode, zoom, fitWidth, containerWidth, initialPage, highlightQuery, scrollToOccurrenceOrPage]);
 
   useEffect(() => {
     if (!pdfDoc || !initialPage || mode !== 'original') return;
     if (jumpedInitialRef.current && initialPage >= 1 && initialPage <= pdfDoc.numPages) {
-      scrollToPage(initialPage, 'smooth');
+      scrollToOccurrenceOrPage(initialPage, 'smooth');
     }
-  }, [initialPage, pdfDoc, mode, scrollToPage]);
+  }, [initialPage, highlightQuery, pdfDoc, mode, scrollToOccurrenceOrPage]);
 
   useEffect(() => {
     const root = scrollRef.current;
@@ -411,12 +496,21 @@ export function PdfViewer({
                 className="pdf-page-frame"
               >
                 <span className="pdf-page-label">Página {pageNum}</span>
-                <canvas
-                  ref={el => {
-                    if (el) canvasRefs.current.set(pageNum, el);
-                    else canvasRefs.current.delete(pageNum);
-                  }}
-                />
+                <div className="pdf-canvas-wrap">
+                  <canvas
+                    ref={el => {
+                      if (el) canvasRefs.current.set(pageNum, el);
+                      else canvasRefs.current.delete(pageNum);
+                    }}
+                  />
+                  <div
+                    className="pdf-text-layer"
+                    ref={el => {
+                      if (el) textLayerRefs.current.set(pageNum, el);
+                      else textLayerRefs.current.delete(pageNum);
+                    }}
+                  />
+                </div>
               </div>
             );
           })}
