@@ -569,3 +569,9 @@ Correções para todos os bloqueantes (`B1`–`B5`) e os três apontamentos impo
 - Integração real em PostgreSQL 16.16 e RabbitMQ (`recovery.py`, `materials.py`, `quotas.py`): todos passaram.
 - Suíte oficial Chrome (`tests/e2e/browser.mjs`): `CT-16 T-007 OK`.
 - Validação visual dedicada em Chrome (`http://localhost:18150/`, `clorofila_multi.pdf`): `mark.pdf-match` escalou proporcionalmente (`79.22 × 25 px` → `97.56 × 30 px`) acompanhando `<canvas>` (`661 × 855.41 px` → `813.95 × 1053.36 px`) e manteve página `2` ativa após zoom `+`.
+
+## 31/12/2026 — T-007.1 — Reconferência final do Codex
+
+**Pedir ajustes em `e40cdb8de39f8e24cca1bb2d423deaae65d649f7`.** A [reconferência](reviews/T-007.1-final-review.md) registra duas falhas ainda bloqueantes no Chrome. Em B1, após exclusão externa, o download pelo leitor Markdown recebeu 404 e o texto permaneceu visível. Em B3, a marcação passou a acompanhar os glifos, mas clicar no trecho final da página ainda centralizou o primeiro.
+
+B2 abriu a versão correta, com ressalva no rótulo. B4, B5, Unicode e integridade dos legados passaram. Zoom preservou a página no cenário original, mas ainda inverte o sentido em página estreita acima do limite manual. Passaram os 83 testes unitários locais e os [cinco jobs do commit revisado](https://github.com/gjbaltieri/lab/actions/runs/53051021572). Aguardar correções e reconferência. T-007.1 em IN_REVIEW, sem merge ou início da T-008.
