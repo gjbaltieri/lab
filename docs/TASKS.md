@@ -13,7 +13,7 @@ Estados: `TODO`, `IN_PROGRESS`, `IN_REVIEW`, `BLOCKED`, `DONE`. A reserva deve s
 | T-006 | 1 | Ambiente local e CI; isolamento e autenticação | Gemini | T-005 aprovado | DONE |
 | T-007 | 2 | [Upload, processamento e busca lexical](T-007.md) | Codex | T-006 | DONE |
 | T-007.1 | 2 | Experiência de leitura e exploração de materiais | Gemini | T-007 | DONE |
-| T-007.2 | 2 | Organização de materiais (menu ⋮, renomear, mover, duplicar) | Gemini | T-007.1 | IN_PROGRESS |
+| T-007.2 | 2 | Organização de materiais (menu ⋮, renomear, mover, duplicar) | Gemini | T-007.1 | IN_REVIEW |
 | T-008 | 3 | Exercícios, tentativas e revisão | A definir | T-006, T-007 | TODO |
 | T-009 | 4 | Busca híbrida, benchmark e resiliência | A definir | T-007, T-008 | TODO |
 | T-010 | 5 | Validar e publicar piloto gratuito | A definir | T-004, T-009 e aprovação | TODO |
@@ -62,9 +62,9 @@ Origem no [parecer de 61add4b](https://github.com/gjbaltieri/lab/blob/61add4b/do
 - Agente revisor: OpenAI Codex (revisão independente após push)
 - Branch/worktree e commit-base: `gemini/t-007-2-organization` (`mentorestudos-t-007-2`) a partir da `main` integrada com `T-007.1`
 - Arquivos/escopo permitidos: `contracts/http/v1/knowledge.openapi.json`, `contracts/check_contracts.py`, `services/knowledge/`, `apps/web/`, `tests/e2e/`, `docs/TASKS.md`, `docs/HANDOFF.md`
-- Critérios de aceitação: menu de três pontos verticais (`⋮`) nos cards com renomear, mover, duplicar, abrir, baixar e excluir; criação de coleção nos modais de mover/duplicar; preservação de versões e nome original (`originalName`); cotas (`10` materiais ativos por coleção, `50` versões por material); autorização por coleção/proprietário (`D-010`); atomicidade e compartilhamento seguro do conteúdo processado (isolado contra exclusão do original); testes unitários, PostgreSQL real, navegador Chrome e CI; orçamento R$ 0.
+- Critérios de aceitação: menu de três pontos verticais (`⋮` / `EllipsisVertical`) no canto superior direito dos cards com abrir, baixar, renomear (sem alterar extensão real), mover, duplicar (exclusivamente versão atual `READY` como `v1` em outra coleção, compartilhando conteúdo imutável) e excluir; criação de coleção nos modais de mover/duplicar; preservação de versões e nome original (`originalName` via metadado aditivo compatível com v1); cotas por proprietário/conta (`10` materiais ativos e `50` versões armazenadas); idempotência persistente (`Idempotency-Key`) e rejeição de conflitos de conteúdo; autorização por coleção/proprietário (`D-010`) e invalidação imediata do leitor em erros de organização (`B1`); testes unitários, PostgreSQL real, navegador Chrome e CI; orçamento R$ 0.
 - Dependências e decisões aprovadas: `T-007.1` (`DONE`), `D-004` a `D-014` e autorização de Gustavo em 31/12/2026.
-- Estado: IN_PROGRESS
+- Estado: IN_REVIEW (revisão independente aprovada no commit `45f6b2d`; aguardando autorização humana para merge na `main`)
 
 Para revisão documental, entregar recomendações sem alterar os documentos normativos simultaneamente. O coordenador pode consolidar mudanças após aprovação.
 
