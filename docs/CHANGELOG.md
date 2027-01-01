@@ -59,6 +59,13 @@
 - Adicionados: leitor de PDF original completo via `pdfjs-dist` (rolagem contínua, navegação por página, zoom preservando âncora de leitura, tela cheia, camada de texto alinhada aos glifos com destaque e salto exato para a ocorrência buscada), visualizador de Markdown formatado (`react-markdown` sem HTML bruto e sem carregamento automático de recursos externos), download do arquivo original, leitor paginado de texto extraído, contexto de trechos (`before`/`target`/`after`), chips de termos frequentes, estatísticas, prévia centralizada na busca, versão amigável sem UUIDs na UI principal e reconstrução determinística de trechos legados preservando UUIDs e isolando falhas.
 - Preservada compatibilidade estrita da v1 (`GET .../library` sem N+1, `.../file`, `.../chunks`, `.../context`) e validados os cinco jobs da CI no GitHub Actions.
 
+## 0.8 — 2027-01-01 — conclusão da T-007.2
+
+- Gustavo autorizou expressamente o merge do [PR #1](https://github.com/gjbaltieri/lab/pull/1), integrado na `main` em `6a4bc0e`. T-007.2 marcada `DONE`; T-008 continua `TODO` e não foi iniciada.
+- Adicionados menu vertical de ações nos materiais, renomear preservando o nome original, mover entre coleções, duplicar apenas a versão atual READY, download, exclusão e criação de coleção nos modais.
+- Implementados compartilhamento físico seguro de conteúdo imutável na mesma conta, cotas e idempotência persistente, preservação de referências/UUIDs de trechos legados, proteção por proprietário e expurgo do último vínculo.
+- Revisão independente do Codex aprovada em [T-007.2-final-review.md](reviews/T-007.2-final-review.md). A CI do PR [53173380350](https://github.com/gjbaltieri/lab/actions/runs/53173380350) passou os cinco jobs (`contracts`, `study-api`, `knowledge-api`, `web` e `integration-compose`).
+
 ## Próximas versões
 
 Registrar somente mudanças realmente realizadas, com data, tarefa e decisão associada quando pertinente.
