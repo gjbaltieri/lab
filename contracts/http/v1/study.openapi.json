@@ -503,7 +503,6 @@
               "NOT_FOUND",
               "IDEMPOTENCY_CONFLICT",
               "VERSION_CONFLICT",
-              "CONFLICT",
               "NOT_READY",
               "TOO_LARGE",
               "UNSUPPORTED_MEDIA",

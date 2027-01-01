@@ -89,9 +89,13 @@ def fence():
 
 def snapshot(vid):
     return db.execute("""
-        SELECT status, attempts, ARRAY(SELECT id FROM chunks WHERE version_id=%s ORDER BY id)
-        FROM material_versions WHERE id=%s
-    """, (vid, vid)).fetchone()
+        SELECT v.status, v.attempts, ARRAY(
+            SELECT c.id FROM chunks c
+            WHERE c.version_id=v.id OR (v.content_id IS NOT NULL AND c.content_id=v.content_id)
+            ORDER BY c.id
+        )
+        FROM material_versions v WHERE v.id=%s
+    """, (vid,)).fetchone()
 
 
 def assert_retry_limit():

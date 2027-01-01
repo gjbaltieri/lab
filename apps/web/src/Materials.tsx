@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { EllipsisVertical } from 'lucide-react';
 import {
   ApiError, centerExcerpt, defaultDuplicateName, downloadVersionFile, duplicateMaterial,
   errorText, findExactReadyVersion, followVersion, formatStats, getChunkContext,
-  getCollectionLibrary, isVersionReadyInLibrary, locationLabel, moveMaterial, post,
-  renameMaterial, request, upload, versionLabel,
+  getCollectionLibrary, handleOrgActionError, isVersionReadyInLibrary, listCollectionMetadata,
+  locationLabel, moveMaterial, post, renameMaterial, request, splitMaterialName, upload,
+  versionLabel,
   type ChunkContext, type Collection, type Hit, type LibraryItem, type Material,
 } from './api.ts';
 import { HighlightedText } from './HighlightedText.tsx';
@@ -73,6 +75,7 @@ export function Materials({
   const base = '/knowledge/v1/collections/' + collection.collectionId;
   const writable = collection.visibility === 'PRIVATE';
   const [items, setItems] = useState<LibraryItem[]>([]);
+  const [metadataMap, setMetadataMap] = useState<Record<string, string>>({});
   const [query, setQuery] = useState('');
   const [submittedQuery, setSubmittedQuery] = useState('');
   const [hits, setHits] = useState<Hit[]>();
@@ -92,6 +95,7 @@ export function Materials({
   const [openMenuId, setOpenMenuId] = useState('');
   const [orgModal, setOrgModal] = useState<OrgModalState>(null);
   const [modalNameInput, setModalNameInput] = useState('');
+  const [modalExt, setModalExt] = useState('');
   const [targetCollectionId, setTargetCollectionId] = useState('');
   const [creatingCollection, setCreatingCollection] = useState(false);
   const [newCollectionName, setNewCollectionName] = useState('');
@@ -103,6 +107,8 @@ export function Materials({
   const menuWrapRef = useRef<HTMLDivElement | null>(null);
   const modalRef = useRef<HTMLDivElement | null>(null);
   const modalOpenerRef = useRef<HTMLElement | null>(null);
+  const statusRef = useRef<HTMLDivElement | null>(null);
+  const idempotencyKeyRef = useRef<{ signature: string; key: string } | null>(null);
 
   const clearResults = useCallback(() => {
     chunkAbort.current?.abort();
@@ -115,6 +121,7 @@ export function Materials({
     if (err instanceof ApiError && err.status === 401) return expire();
     if (err instanceof ApiError && [403, 404, 503].includes(err.status)) {
       setItems([]);
+      setMetadataMap({});
       clearResults();
       setViewer(null);
     }
@@ -148,21 +155,31 @@ export function Materials({
     });
   }, [clearResults]);
 
+  const loadLibraryAndMetadata = useCallback(async (signal?: AbortSignal) => {
+    const [library, metadata] = await Promise.all([
+      getCollectionLibrary(base, signal),
+      listCollectionMetadata(base, signal),
+    ]);
+    if (signal?.aborted) return null;
+    setMetadataMap(Object.fromEntries(metadata.items.map(entry => [entry.materialId, entry.originalName])));
+    return library.items;
+  }, [base]);
+
   const refresh = useCallback(() => run('Atualizando materiais…', async signal => {
     clearResults();
     setDeleting('');
-    const library = await getCollectionLibrary(base, signal);
-    if (!signal.aborted) applyLibraryItems(library.items);
-  }), [run, base, clearResults, applyLibraryItems]);
+    const nextItems = await loadLibraryAndMetadata(signal);
+    if (nextItems && !signal.aborted) applyLibraryItems(nextItems);
+  }), [run, clearResults, loadLibraryAndMetadata, applyLibraryItems]);
 
   const silentReloadLibrary = useCallback(async () => {
     try {
-      const library = await getCollectionLibrary(base);
-      applyLibraryItems(library.items, true);
+      const nextItems = await loadLibraryAndMetadata();
+      if (nextItems) applyLibraryItems(nextItems, true);
     } catch (err) {
       failed(err);
     }
-  }, [base, failed, applyLibraryItems]);
+  }, [loadLibraryAndMetadata, failed, applyLibraryItems]);
 
   useEffect(() => {
     void refresh();
@@ -220,14 +237,19 @@ export function Materials({
 
   const closeOrgModal = useCallback(() => {
     modalAbort.current?.abort();
+    idempotencyKeyRef.current = null;
     setOrgModal(null);
     setModalBusy(false);
     setModalError('');
     const opener = modalOpenerRef.current;
     modalOpenerRef.current = null;
-    if (opener && opener.isConnected) {
-      queueMicrotask(() => opener.focus());
-    }
+    queueMicrotask(() => {
+      if (opener && opener.isConnected) {
+        opener.focus();
+      } else {
+        statusRef.current?.focus();
+      }
+    });
   }, []);
 
   useEffect(() => {
@@ -275,10 +297,10 @@ export function Materials({
       clearResults();
       setDeleting('');
       // O mesmo conteúdo pode apontar para uma versão anterior.
-      const library = await getCollectionLibrary(base, signal);
-      if (signal.aborted) return;
-      applyLibraryItems(library.items);
-      if (!library.items.some(current => current.versionId === item.versionId)) {
+      const nextItems = await loadLibraryAndMetadata(signal);
+      if (!nextItems || signal.aborted) return;
+      applyLibraryItems(nextItems);
+      if (!nextItems.some(current => current.versionId === item.versionId)) {
         setNotice('Este conteúdo já existe em uma versão anterior. A versão atual foi mantida.');
       } else if (items.some(old => old.versionId === item.versionId)) {
         setNotice('Este conteúdo já está na coleção.');
@@ -346,31 +368,66 @@ export function Materials({
     }
   }
 
-  const moveTargets = collections.filter(
+  const targetCollections = collections.filter(
     c => c.visibility === 'PRIVATE' && c.collectionId !== collection.collectionId,
   );
-  const duplicateTargets = collections.filter(c => c.visibility === 'PRIVATE');
+
+  function getStableIdempotencyKey(signature: string): string {
+    if (idempotencyKeyRef.current?.signature === signature) {
+      return idempotencyKeyRef.current.key;
+    }
+    const key = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    idempotencyKeyRef.current = { signature, key };
+    return key;
+  }
+
+  const invalidateOrgPrivacy = useCallback((message: string) => {
+    modalAbort.current?.abort();
+    idempotencyKeyRef.current = null;
+    setOrgModal(null);
+    setModalBusy(false);
+    setModalError('');
+    setViewer(null);
+    clearResults();
+    setItems([]);
+    setMetadataMap({});
+    setError(message);
+  }, [clearResults]);
+
+  const revalidateSourceCollection = useCallback(async () => {
+    const nextItems = await loadLibraryAndMetadata();
+    if (nextItems) {
+      setItems(nextItems);
+    }
+  }, [loadLibraryAndMetadata]);
 
   function openOrgModal(type: 'rename' | 'move' | 'duplicate', item: LibraryItem) {
     modalOpenerRef.current =
       menuWrapRef.current?.querySelector<HTMLElement>('.menu-trigger') ??
       (document.activeElement as HTMLElement | null);
+    idempotencyKeyRef.current = null;
     setOpenMenuId('');
     setDeleting('');
     setModalError('');
     setCreatingCollection(false);
     setNewCollectionName('');
     if (type === 'rename') {
-      setModalNameInput(item.name);
+      const { baseName, extension } = splitMaterialName(item.name, item.mediaType);
+      setModalNameInput(baseName);
+      setModalExt(extension);
     } else if (type === 'move') {
-      setTargetCollectionId(moveTargets[0]?.collectionId ?? '');
-      if (moveTargets.length === 0) setCreatingCollection(true);
+      setModalExt('');
+      setTargetCollectionId('');
+      if (targetCollections.length === 0) setCreatingCollection(true);
     } else {
-      setModalNameInput(defaultDuplicateName(item.name));
-      const defaultTarget = duplicateTargets.some(c => c.collectionId === collection.collectionId)
-        ? collection.collectionId
-        : (duplicateTargets[0]?.collectionId ?? '');
-      setTargetCollectionId(defaultTarget);
+      const dupFull = defaultDuplicateName(item.name, item.mediaType);
+      const { baseName, extension } = splitMaterialName(dupFull, item.mediaType);
+      setModalNameInput(baseName);
+      setModalExt(extension);
+      setTargetCollectionId('');
+      if (targetCollections.length === 0) setCreatingCollection(true);
     }
     setOrgModal({ type, item });
   }
@@ -394,12 +451,16 @@ export function Materials({
     try {
       await createInlineCollection();
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
-        closeOrgModal();
-        expire();
-        return;
-      }
-      setModalError(errorText(err));
+      await handleOrgActionError(err, {
+        isTargetOperation: true,
+        revalidateSource: revalidateSourceCollection,
+        onExpire: () => {
+          closeOrgModal();
+          expire();
+        },
+        onInvalidateAll: invalidateOrgPrivacy,
+        onModalRecoverableError: msg => setModalError(msg),
+      });
     } finally {
       setModalBusy(false);
     }
@@ -417,16 +478,31 @@ export function Materials({
 
     try {
       if (orgModal.type === 'rename') {
-        const trimmedName = modalNameInput.trim();
-        if (!trimmedName) {
+        const trimmedBase = modalNameInput.trim();
+        if (!trimmedBase) {
           setModalError('Informe o novo nome do material.');
           return;
         }
-        const updated = await renameMaterial(base, orgModal.item.materialId, trimmedName, controller.signal);
+        const fullName = trimmedBase + modalExt;
+        const idempotencyKey = getStableIdempotencyKey(
+          JSON.stringify({
+            type: 'rename',
+            materialId: orgModal.item.materialId,
+            expectedVersionId: orgModal.item.versionId,
+            expectedName: orgModal.item.name,
+            name: fullName,
+          }),
+        );
+        const updated = await renameMaterial(base, orgModal.item.materialId, fullName, {
+          idempotencyKey,
+          expectedVersionId: orgModal.item.versionId,
+          expectedName: orgModal.item.name,
+          signal: controller.signal,
+        });
         if (controller.signal.aborted) return;
         setItems(prev => prev.map(m => (m.materialId === updated.materialId ? updated : m)));
         setViewer(curr => (curr && curr.item.materialId === updated.materialId ? { ...curr, item: updated } : curr));
-        setOrgModal(null);
+        closeOrgModal();
         setNotice(`Material renomeado para "${updated.name}".`);
         return;
       }
@@ -451,40 +527,69 @@ export function Materials({
       }
 
       if (orgModal.type === 'move') {
-        await moveMaterial(base, orgModal.item.materialId, resolvedTargetId, controller.signal);
+        const idempotencyKey = getStableIdempotencyKey(
+          JSON.stringify({
+            type: 'move',
+            materialId: orgModal.item.materialId,
+            expectedVersionId: orgModal.item.versionId,
+            expectedName: orgModal.item.name,
+            targetCollectionId: resolvedTargetId,
+          }),
+        );
+        await moveMaterial(base, orgModal.item.materialId, resolvedTargetId, {
+          idempotencyKey,
+          expectedVersionId: orgModal.item.versionId,
+          expectedName: orgModal.item.name,
+          signal: controller.signal,
+        });
         if (controller.signal.aborted) return;
         setItems(prev => prev.filter(m => m.materialId !== orgModal.item.materialId));
         if (viewer?.item.materialId === orgModal.item.materialId) setViewer(null);
         clearResults();
-        setOrgModal(null);
+        closeOrgModal();
         setNotice(`Material movido para "${resolvedTargetName || 'outra coleção'}".`);
         return;
       }
 
-      const copyName = modalNameInput.trim();
-      const duplicated = await duplicateMaterial(
+      const trimmedBase = modalNameInput.trim();
+      const copyName = trimmedBase ? trimmedBase + modalExt : undefined;
+      const idempotencyKey = getStableIdempotencyKey(
+        JSON.stringify({
+          type: 'duplicate',
+          materialId: orgModal.item.materialId,
+          expectedVersionId: orgModal.item.versionId,
+          expectedName: orgModal.item.name,
+          targetCollectionId: resolvedTargetId,
+          name: copyName ?? '',
+        }),
+      );
+      await duplicateMaterial(
         base,
         orgModal.item.materialId,
         resolvedTargetId,
-        copyName || undefined,
-        controller.signal,
+        copyName,
+        {
+          idempotencyKey,
+          expectedVersionId: orgModal.item.versionId,
+          expectedName: orgModal.item.name,
+          signal: controller.signal,
+        },
       );
       if (controller.signal.aborted) return;
-      setOrgModal(null);
-      if (resolvedTargetId === collection.collectionId) {
-        setItems(prev => [duplicated, ...prev.filter(m => m.materialId !== duplicated.materialId)]);
-        setNotice(`Cópia "${duplicated.name}" criada nesta coleção.`);
-      } else {
-        setNotice(`Material duplicado para "${resolvedTargetName || 'coleção selecionada'}".`);
-      }
+      closeOrgModal();
+      setNotice(`Material duplicado para "${resolvedTargetName || 'coleção selecionada'}".`);
     } catch (err) {
       if (controller.signal.aborted) return;
-      if (err instanceof ApiError && err.status === 401) {
-        closeOrgModal();
-        expire();
-        return;
-      }
-      setModalError(errorText(err));
+      await handleOrgActionError(err, {
+        isTargetOperation: orgModal.type === 'move' || orgModal.type === 'duplicate',
+        revalidateSource: revalidateSourceCollection,
+        onExpire: () => {
+          closeOrgModal();
+          expire();
+        },
+        onInvalidateAll: invalidateOrgPrivacy,
+        onModalRecoverableError: msg => setModalError(msg),
+      });
     } finally {
       if (!controller.signal.aborted) setModalBusy(false);
     }
@@ -495,9 +600,11 @@ export function Materials({
     let exact = findExactReadyVersion(items, hit.source);
     if (!exact) {
       try {
-        const library = await getCollectionLibrary(base);
-        applyLibraryItems(library.items);
-        exact = findExactReadyVersion(library.items, hit.source);
+        const nextItems = await loadLibraryAndMetadata();
+        if (nextItems) {
+          applyLibraryItems(nextItems);
+          exact = findExactReadyVersion(nextItems, hit.source);
+        }
       } catch (err) {
         failed(err);
         return;
@@ -548,7 +655,7 @@ export function Materials({
         <button disabled={!!busy}>Pesquisar</button>
       </form>
 
-      <div role="status">{(busy || notice) && <p>{busy || notice}</p>}</div>
+      <div role="status" ref={statusRef} tabIndex={-1}>{(busy || notice) && <p>{busy || notice}</p>}</div>
       {error && (
         <p role="alert">
           {error}{' '}
@@ -697,12 +804,14 @@ export function Materials({
       {items.map(item => {
         const hasMenuActions = writable || item.status === 'READY';
         const menuOpen = openMenuId === item.materialId;
+        const originalName = metadataMap[item.materialId];
+        const isDeleting = writable && deleting === item.materialId;
         return (
-          <article key={item.versionId} className="panel document">
+          <article key={item.versionId} className={isDeleting ? 'panel document is-deleting' : 'panel document'}>
             <div>
               <strong>{item.name}</strong>
-              {item.originalName && item.originalName !== item.name && (
-                <small className="original-name">Arquivo original: {item.originalName}</small>
+              {originalName && originalName !== item.name && (
+                <small className="original-name">Arquivo original: {originalName}</small>
               )}
               <small>{versionLabel(item.versionNumber, item.createdAt)}</small>
               {item.status === 'READY' && (
@@ -757,7 +866,7 @@ export function Materials({
                       disabled={!!busy}
                       onClick={() => setOpenMenuId(curr => (curr === item.materialId ? '' : item.materialId))}
                     >
-                      <span aria-hidden="true">⋮</span>
+                      <EllipsisVertical size={18} aria-hidden="true" />
                     </button>
                     {menuOpen && (
                       <div className="menu-dropdown" role="menu" aria-label={`Ações para ${item.name}`}>
@@ -877,102 +986,115 @@ export function Materials({
               {orgModal.type === 'rename' && (
                 <label>
                   Novo nome
-                  <input
-                    type="text"
-                    required
-                    maxLength={255}
-                    autoFocus
-                    disabled={modalBusy}
-                    value={modalNameInput}
-                    onChange={event => setModalNameInput(event.target.value)}
-                  />
+                  <div className="name-with-ext">
+                    <input
+                      type="text"
+                      required
+                      maxLength={Math.max(1, 255 - modalExt.length)}
+                      autoFocus
+                      disabled={modalBusy}
+                      value={modalNameInput}
+                      onChange={event => setModalNameInput(event.target.value)}
+                    />
+                    {modalExt && (
+                      <span className="name-ext" aria-label="Extensão fixa">
+                        {modalExt}
+                      </span>
+                    )}
+                  </div>
                 </label>
               )}
 
               {(orgModal.type === 'move' || orgModal.type === 'duplicate') && (
                 <>
-                  {(() => {
-                    const targets = orgModal.type === 'move' ? moveTargets : duplicateTargets;
-                    return (
-                      <>
-                        {targets.length > 0 ? (
-                          <label>
-                            Coleção de destino
-                            <select
-                              disabled={modalBusy}
-                              autoFocus={orgModal.type === 'move'}
-                              value={targetCollectionId}
-                              onChange={event => setTargetCollectionId(event.target.value)}
-                            >
-                              {targets.map(c => (
-                                <option key={c.collectionId} value={c.collectionId}>
-                                  {c.name}
-                                  {c.collectionId === collection.collectionId ? ' (atual)' : ''}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                        ) : (
-                          <p className="muted-context">
-                            Nenhuma outra coleção privada disponível. Crie uma nova coleção abaixo.
-                          </p>
-                        )}
+                  <p className="modal-note">
+                    {orgModal.type === 'move'
+                      ? 'Todas as versões deste material serão movidas para a coleção escolhida, sem consumo adicional de cota.'
+                      : 'Apenas a versão atual pronta será copiada como Versão 1 independente em outra coleção, consumindo +1 material ativo e +1 versão na sua conta (o conteúdo processado é compartilhado).'}
+                  </p>
 
-                        <div className="inline-create-wrap">
-                          <button
-                            type="button"
-                            className="plain"
+                  {targetCollections.length > 0 ? (
+                    <label>
+                      Coleção de destino
+                      <select
+                        disabled={modalBusy}
+                        autoFocus={orgModal.type === 'move'}
+                        value={targetCollectionId}
+                        onChange={event => setTargetCollectionId(event.target.value)}
+                      >
+                        <option value="">Selecione uma coleção...</option>
+                        {targetCollections.map(c => (
+                          <option key={c.collectionId} value={c.collectionId}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ) : (
+                    <p className="muted-context">
+                      Nenhuma outra coleção privada disponível. Crie uma nova coleção abaixo.
+                    </p>
+                  )}
+
+                  <div className="inline-create-wrap">
+                    <button
+                      type="button"
+                      className="plain"
+                      disabled={modalBusy}
+                      onClick={() => {
+                        setCreatingCollection(curr => {
+                          if (curr) setNewCollectionName('');
+                          return !curr;
+                        });
+                        setModalError('');
+                      }}
+                    >
+                      {creatingCollection ? 'Cancelar nova coleção' : '+ Criar nova coleção'}
+                    </button>
+
+                    {creatingCollection && (
+                      <div className="inline-create-box">
+                        <label>
+                          Nome da nova coleção
+                          <input
+                            type="text"
+                            maxLength={120}
+                            placeholder="Ex.: Revisão ENEM"
                             disabled={modalBusy}
-                            onClick={() => {
-                              setCreatingCollection(curr => {
-                                if (curr) setNewCollectionName('');
-                                return !curr;
-                              });
-                              setModalError('');
-                            }}
-                          >
-                            {creatingCollection ? 'Cancelar nova coleção' : '+ Criar nova coleção'}
-                          </button>
-
-                          {creatingCollection && (
-                            <div className="inline-create-box">
-                              <label>
-                                Nome da nova coleção
-                                <input
-                                  type="text"
-                                  maxLength={120}
-                                  placeholder="Ex.: Revisão ENEM"
-                                  disabled={modalBusy}
-                                  value={newCollectionName}
-                                  onChange={event => setNewCollectionName(event.target.value)}
-                                />
-                              </label>
-                              <button
-                                type="button"
-                                className="secondary"
-                                disabled={modalBusy || !newCollectionName.trim()}
-                                onClick={() => void handleCreateCollectionClick()}
-                              >
-                                Criar e selecionar
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      </>
-                    );
-                  })()}
+                            value={newCollectionName}
+                            onChange={event => setNewCollectionName(event.target.value)}
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          className="secondary"
+                          disabled={modalBusy || !newCollectionName.trim()}
+                          onClick={() => void handleCreateCollectionClick()}
+                        >
+                          Criar e selecionar
+                        </button>
+                      </div>
+                    )}
+                  </div>
 
                   {orgModal.type === 'duplicate' && (
                     <label>
                       Nome da cópia
-                      <input
-                        type="text"
-                        maxLength={255}
-                        autoFocus
-                        disabled={modalBusy}
-                        value={modalNameInput}
-                        onChange={event => setModalNameInput(event.target.value)}
-                      />
+                      <div className="name-with-ext">
+                        <input
+                          type="text"
+                          maxLength={Math.max(1, 255 - modalExt.length)}
+                          autoFocus
+                          disabled={modalBusy}
+                          value={modalNameInput}
+                          onChange={event => setModalNameInput(event.target.value)}
+                        />
+                        {modalExt && (
+                          <span className="name-ext" aria-label="Extensão fixa">
+                            {modalExt}
+                          </span>
+                        )}
+                      </div>
                     </label>
                   )}
                 </>

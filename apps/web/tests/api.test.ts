@@ -5,8 +5,9 @@ import {
   ApiError, request, followVersion, upload, locationLabel, retryDelay,
   highlightParts, centerExcerpt, formatStats, versionLabel, safeMarkdownUrl,
   computeNextZoomScale, computeSpanHighlightSegments, findExactReadyVersion,
-  handleViewerDownloadError, isVersionReadyInLibrary, renameMaterial,
-  moveMaterial, duplicateMaterial, defaultDuplicateName, type LibraryItem,
+  handleViewerDownloadError, handleOrgActionError, isVersionReadyInLibrary,
+  listCollectionMetadata, renameMaterial, moveMaterial, duplicateMaterial,
+  defaultDuplicateName, splitMaterialName, type LibraryItem,
 } from '../src/api.ts';
 
 const pending = {
@@ -283,12 +284,11 @@ test('findExactReadyVersion e isVersionReadyInLibrary exigem materialId, version
   assert.equal(isVersionReadyInLibrary([{ ...baseItem, status: 'PROCESSING' }], { materialId: 'm1', versionId: 'v2' }), false);
 });
 
-test('renameMaterial envia POST com novo nome e trata conflito 409', async t => {
+test('renameMaterial envia POST com novo nome, Idempotency-Key e expectedVersionId/expectedName e trata conflito 409', async t => {
   const renamed: LibraryItem = {
     materialId: 'm1',
     versionId: 'v1',
-    name: 'Resumo de Biologia',
-    originalName: 'biologia.pdf',
+    name: 'Resumo de Biologia.pdf',
     status: 'READY',
     coverage: 'FULL',
     pagesWithoutText: [],
@@ -300,22 +300,31 @@ test('renameMaterial envia POST com novo nome e trata conflito 409', async t => 
   };
 
   const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(renamed, { status: 200 }));
-  const result = await renameMaterial('/knowledge/v1/collections/c1', 'm1', 'Resumo de Biologia');
+  const result = await renameMaterial('/knowledge/v1/collections/c1', 'm1', 'Resumo de Biologia.pdf', {
+    idempotencyKey: 'idem-rename-1',
+    expectedVersionId: 'v1',
+    expectedName: 'biologia.pdf',
+  });
   assert.deepEqual(result, renamed);
   assert.equal(fetch.mock.calls[0].arguments[0], '/knowledge/v1/collections/c1/materials/m1/rename');
   const init = fetch.mock.calls[0].arguments[1] as RequestInit;
   assert.equal(init.method, 'POST');
-  assert.deepEqual(JSON.parse(String(init.body)), { name: 'Resumo de Biologia' });
+  assert.equal((init.headers as Record<string, string>)['Idempotency-Key'], 'idem-rename-1');
+  assert.deepEqual(JSON.parse(String(init.body)), {
+    name: 'Resumo de Biologia.pdf',
+    expectedVersionId: 'v1',
+    expectedName: 'biologia.pdf',
+  });
 
   fetch.mock.mockImplementationOnce(async () =>
-    Response.json({ message: 'Já existe um material com esse nome.' }, { status: 409 }));
+    Response.json({ code: 'VERSION_CONFLICT', message: 'Versão desatualizada.' }, { status: 409 }));
   await assert.rejects(
-    renameMaterial('/knowledge/v1/collections/c1', 'm1', 'Duplicado'),
-    (err: unknown) => err instanceof ApiError && err.status === 409 && /Já existe/.test(err.message),
+    renameMaterial('/knowledge/v1/collections/c1', 'm1', 'Duplicado.pdf'),
+    (err: unknown) => err instanceof ApiError && err.status === 409 && err.code === 'VERSION_CONFLICT',
   );
 });
 
-test('moveMaterial envia targetCollectionId e não repete mutação após 429', async t => {
+test('moveMaterial envia targetCollectionId, Idempotency-Key e expectedVersionId/expectedName e não repete mutação após 429', async t => {
   const moved: LibraryItem = {
     materialId: 'm1',
     versionId: 'v1',
@@ -331,12 +340,21 @@ test('moveMaterial envia targetCollectionId e não repete mutação após 429', 
   };
 
   const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(moved, { status: 200 }));
-  const result = await moveMaterial('/knowledge/v1/collections/c1', 'm1', 'c2');
+  const result = await moveMaterial('/knowledge/v1/collections/c1', 'm1', 'c2', {
+    idempotencyKey: 'idem-move-1',
+    expectedVersionId: 'v1',
+    expectedName: 'Apostila.pdf',
+  });
   assert.deepEqual(result, moved);
   assert.equal(fetch.mock.calls[0].arguments[0], '/knowledge/v1/collections/c1/materials/m1/move');
   const init = fetch.mock.calls[0].arguments[1] as RequestInit;
   assert.equal(init.method, 'POST');
-  assert.deepEqual(JSON.parse(String(init.body)), { targetCollectionId: 'c2' });
+  assert.equal((init.headers as Record<string, string>)['Idempotency-Key'], 'idem-move-1');
+  assert.deepEqual(JSON.parse(String(init.body)), {
+    targetCollectionId: 'c2',
+    expectedVersionId: 'v1',
+    expectedName: 'Apostila.pdf',
+  });
 
   fetch.mock.mockImplementationOnce(async () =>
     Response.json({ message: 'Limite atingido.' }, { status: 429, headers: { 'Retry-After': '7' } }));
@@ -347,12 +365,11 @@ test('moveMaterial envia targetCollectionId e não repete mutação após 429', 
   assert.equal(fetch.mock.callCount(), 2);
 });
 
-test('duplicateMaterial envia payload com ou sem name opcional e trata 409', async t => {
+test('duplicateMaterial envia payload com Idempotency-Key, expectedVersionId/expectedName e trata 409', async t => {
   const copy: LibraryItem = {
     materialId: 'm2',
     versionId: 'v1',
     name: 'Cópia de Guia.pdf',
-    originalName: 'Guia.pdf',
     status: 'READY',
     coverage: 'FULL',
     pagesWithoutText: [],
@@ -364,38 +381,130 @@ test('duplicateMaterial envia payload com ou sem name opcional e trata 409', asy
   };
 
   const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(copy, { status: 201 }));
-  const res1 = await duplicateMaterial('/knowledge/v1/collections/c1', 'm1', 'c2', 'Cópia de Guia.pdf');
+  const res1 = await duplicateMaterial('/knowledge/v1/collections/c1', 'm1', 'c2', 'Cópia de Guia.pdf', {
+    idempotencyKey: 'idem-dup-1',
+    expectedVersionId: 'v1',
+    expectedName: 'Guia.pdf',
+  });
   assert.deepEqual(res1, copy);
   assert.equal(fetch.mock.calls[0].arguments[0], '/knowledge/v1/collections/c1/materials/m1/duplicate');
+  const init0 = fetch.mock.calls[0].arguments[1] as RequestInit;
+  assert.equal((init0.headers as Record<string, string>)['Idempotency-Key'], 'idem-dup-1');
   assert.deepEqual(
-    JSON.parse(String((fetch.mock.calls[0].arguments[1] as RequestInit).body)),
-    { targetCollectionId: 'c2', name: 'Cópia de Guia.pdf' },
+    JSON.parse(String(init0.body)),
+    {
+      targetCollectionId: 'c2',
+      name: 'Cópia de Guia.pdf',
+      expectedVersionId: 'v1',
+      expectedName: 'Guia.pdf',
+    },
   );
 
-  await duplicateMaterial('/knowledge/v1/collections/c1', 'm1', 'c1', '   ');
+  await duplicateMaterial('/knowledge/v1/collections/c1', 'm1', 'c2', '   ');
   assert.deepEqual(
     JSON.parse(String((fetch.mock.calls[1].arguments[1] as RequestInit).body)),
-    { targetCollectionId: 'c1' },
+    { targetCollectionId: 'c2' },
   );
 
   fetch.mock.mockImplementationOnce(async () =>
-    Response.json({ message: 'Nome já existente na coleção de destino.' }, { status: 409 }));
+    Response.json({ code: 'IDEMPOTENCY_CONFLICT', message: 'Chave reutilizada.' }, { status: 409 }));
   await assert.rejects(
     duplicateMaterial('/knowledge/v1/collections/c1', 'm1', 'c2', 'Guia.pdf'),
-    (err: unknown) => err instanceof ApiError && err.status === 409,
+    (err: unknown) => err instanceof ApiError && err.status === 409 && err.code === 'IDEMPOTENCY_CONFLICT',
   );
 });
 
-test('defaultDuplicateName gera prefixo em português e respeita limite de 255 caracteres', () => {
-  assert.equal(defaultDuplicateName('  Aula 01.pdf  '), 'Cópia de Aula 01.pdf');
+test('listCollectionMetadata consulta /materials/metadata sem exigir originalName em LibraryItem', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ items: [{ materialId: 'm1', originalName: 'original.pdf' }] }, { status: 200 }));
+  const res = await listCollectionMetadata('/knowledge/v1/collections/c1');
+  assert.equal(fetch.mock.calls[0].arguments[0], '/knowledge/v1/collections/c1/materials/metadata');
+  assert.deepEqual(res, { items: [{ materialId: 'm1', originalName: 'original.pdf' }] });
+});
+
+test('splitMaterialName e defaultDuplicateName preservam extensão .md/.pdf no truncamento para 255 caracteres', () => {
+  assert.deepEqual(splitMaterialName('guia.md', 'text/markdown'), { baseName: 'guia', extension: '.md' });
+  assert.deepEqual(splitMaterialName('guia', 'text/markdown'), { baseName: 'guia', extension: '.md' });
+  assert.deepEqual(splitMaterialName('aula.PDF', 'application/pdf'), { baseName: 'aula', extension: '.PDF' });
+
+  assert.equal(defaultDuplicateName('  Aula 01.pdf  ', 'application/pdf'), 'Cópia de Aula 01.pdf');
   assert.equal(defaultDuplicateName('   '), 'Cópia de material');
-  const unicodeLong = '📚_' + 'á'.repeat(260);
-  const unicodeResult = defaultDuplicateName(unicodeLong);
-  assert.ok(unicodeResult.length <= 255 && unicodeResult.startsWith('Cópia de '));
-  const longName = 'A'.repeat(260);
-  const result = defaultDuplicateName(longName);
-  assert.equal(result.length, 255);
-  assert.ok(result.startsWith('Cópia de '));
+
+  const longPdf = 'A'.repeat(260) + '.pdf';
+  const resPdf = defaultDuplicateName(longPdf, 'application/pdf');
+  assert.equal(resPdf.length, 255);
+  assert.ok(resPdf.startsWith('Cópia de '));
+  assert.ok(resPdf.endsWith('.pdf'));
+
+  const longMd = 'B'.repeat(260) + '.md';
+  const resMd = defaultDuplicateName(longMd, 'text/markdown');
+  assert.equal(resMd.length, 255);
+  assert.ok(resMd.startsWith('Cópia de '));
+  assert.ok(resMd.endsWith('.md'));
+});
+
+test('handleOrgActionError (B1) invalida privacidade em 403/404/503, revalida origem quando destino falha e mantém 409/400/429 no modal', async () => {
+  // 1. 401 -> onExpire
+  let expired = false;
+  await handleOrgActionError(new ApiError(401, 'Expirada'), {
+    isTargetOperation: false,
+    revalidateSource: async () => assert.fail(),
+    onExpire: () => { expired = true; },
+    onInvalidateAll: () => assert.fail(),
+    onModalRecoverableError: () => assert.fail(),
+  });
+  assert.equal(expired, true);
+
+  // 2. 403/404/503 em operação na origem (rename) -> invalida tudo imediatamente
+  for (const status of [403, 404, 503]) {
+    let invalidated = '';
+    await handleOrgActionError(new ApiError(status, 'Indisponível'), {
+      isTargetOperation: false,
+      revalidateSource: async () => assert.fail(),
+      onExpire: () => assert.fail(),
+      onInvalidateAll: msg => { invalidated = msg; },
+      onModalRecoverableError: () => assert.fail(),
+    });
+    assert.equal(invalidated, 'Indisponível');
+  }
+
+  // 3. 403 em operação de destino (move/duplicate) com origem válida -> invalida leitor/busca primeiro e revalida origem
+  const events: string[] = [];
+  await handleOrgActionError(new ApiError(403, 'Destino proibido'), {
+    isTargetOperation: true,
+    revalidateSource: async () => { events.push('revalidated'); },
+    onExpire: () => assert.fail(),
+    onInvalidateAll: msg => { events.push(`invalidated:${msg}`); },
+    onModalRecoverableError: () => assert.fail(),
+  });
+  assert.deepEqual(events, ['invalidated:Destino proibido', 'revalidated']);
+
+  // 4. 404 em operação de destino onde revalidação da origem também falha -> permanece tudo invalidado
+  const eventsFail: string[] = [];
+  await handleOrgActionError(new ApiError(404, 'Destino não encontrado'), {
+    isTargetOperation: true,
+    revalidateSource: async () => { throw new ApiError(404, 'Origem também sumiu'); },
+    onExpire: () => assert.fail(),
+    onInvalidateAll: msg => { eventsFail.push(`invalidated:${msg}`); },
+    onModalRecoverableError: () => assert.fail(),
+  });
+  assert.deepEqual(eventsFail, [
+    'invalidated:Destino não encontrado',
+    'invalidated:Origem também sumiu',
+  ]);
+
+  // 5. 409 (VERSION_CONFLICT / IDEMPOTENCY_CONFLICT / NOT_READY), 400 e 429 -> recuperável no modal
+  for (const [status, code] of [[409, 'VERSION_CONFLICT'], [409, 'IDEMPOTENCY_CONFLICT'], [409, 'NOT_READY'], [400, undefined], [429, undefined]] as const) {
+    let modalMsg = '';
+    await handleOrgActionError(new ApiError(status, `Erro ${status}`, code), {
+      isTargetOperation: true,
+      revalidateSource: async () => assert.fail(),
+      onExpire: () => assert.fail(),
+      onInvalidateAll: () => assert.fail(),
+      onModalRecoverableError: msg => { modalMsg = msg; },
+    });
+    assert.equal(modalMsg, `Erro ${status}`);
+  }
 });
 
 test('renameMaterial e duplicateMaterial não repetem mutação em 429/503 e respeitam AbortSignal', async t => {

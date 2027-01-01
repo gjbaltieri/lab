@@ -207,9 +207,27 @@ try {
     return spanText.includes('inicial') && r.height > 0 && r.top >= c.top - 2 && r.bottom <= c.bottom + 2;
   })()`, 'ocorrencia inicial visivel no leitor PDF');
   await click('Fechar leitor');
+  const openMenuFor = (name, label) => check(`(() => {
+    const card = [...document.querySelectorAll('.document')].find(c => c.textContent.includes(${JSON.stringify(name)}));
+    const b = card?.querySelector('button[aria-haspopup=menu]');
+    if (!b) return false;
+    b.click();
+    return true;
+  })()`, label);
+  const checkMenuTopRight = label => check(`(() => {
+    const card = document.querySelector('.document');
+    const btn = card?.querySelector('.menu-trigger');
+    const svg = btn?.querySelector('svg');
+    if (!card || !btn || !svg) return false;
+    const cr = card.getBoundingClientRect();
+    const br = btn.getBoundingClientRect();
+    return br.top - cr.top <= 40 && cr.right - br.right <= 40 && br.height >= 44 && br.width >= 44;
+  })()`, label);
+  await checkMenuTopRight('menu-trigger svg no canto superior direito desktop');
   await call('Emulation.setDeviceMetricsOverride', {width: 375, height: 812, deviceScaleFactor: 1, mobile:true});
   await check('document.documentElement.scrollWidth <= innerWidth', 'largura móvel');
-  await check('(() => { const b = document.querySelector("button[aria-haspopup=menu]"); if (!b) return false; b.click(); return true; })()', 'abrir menu de acoes');
+  await checkMenuTopRight('menu-trigger svg no canto superior direito mobile');
+  await openMenuFor(filename, 'abrir menu de acoes');
   await check(`(() => {
     const m = document.querySelector('.menu-dropdown');
     if (!m) return false;
@@ -217,6 +235,7 @@ try {
     return r.left >= 0 && r.right <= innerWidth;
   })()`, 'menu dropdown visivel dentro da viewport mobile');
   await click('Renomear');
+  await check('document.querySelector(".modal-dialog .name-ext")?.textContent.trim() === ".md"', 'extensao fixa .md no modal Renomear');
   await check(`(() => {
     const input = document.querySelector('.modal-dialog input[type=text]');
     if (!input || input.disabled) return false;
@@ -225,12 +244,28 @@ try {
     return true;
   })()`, 'preencher novo nome no modal');
   await click('Salvar nome');
-  await visible('Material renomeado para "Guia Organizado <img src=x onerror=alert(1)>".');
+  const renamedName = 'Guia Organizado <img src=x onerror=alert(1)>.md';
+  await visible(`Material renomeado para "${renamedName}".`);
   await visible('Arquivo original:');
   await check('!document.querySelector(".document img")', 'nome HTML inerte no card');
-  await check('(() => { const b = document.querySelector("button[aria-haspopup=menu]"); if (!b) return false; b.click(); return true; })()', 'abrir menu para duplicar');
+  await check('document.activeElement?.classList.contains("menu-trigger")', 'foco restaurado no menu-trigger apos Renomear');
+  await openMenuFor(renamedName, 'abrir menu para Abrir pelo menu');
+  await click('Abrir');
+  await check('!!document.querySelector(".markdown-body")', 'leitor Markdown aberto pelo menu');
+  await click('Fechar leitor');
+  await openMenuFor(renamedName, 'abrir menu para Baixar pelo menu');
+  await click('Baixar');
+  await check('!document.querySelector("[role=alert]")', 'download pelo menu sem erro');
+  await openMenuFor(renamedName, 'abrir menu para duplicar');
   await click('Duplicar');
-  await click('+ Criar nova coleção');
+  await check('document.querySelector(".modal-note")?.textContent.includes("Versão 1")', 'texto de impacto na cota no modal Duplicar');
+  await check(`(() => {
+    if (document.querySelector('.inline-create-box')) return true;
+    const b = [...document.querySelectorAll('button')].find(x => x.innerText.trim() === '+ Criar nova coleção');
+    if (!b) return false;
+    b.click();
+    return true;
+  })()`, 'abrir criacao inline de colecao');
   await check(`(() => {
     const input = document.querySelector('.inline-create-box input[type=text]');
     if (!input || input.disabled) return false;
@@ -239,20 +274,82 @@ try {
     return true;
   })()`, 'preencher nome da nova colecao no modal');
   await click('Criar e selecionar');
+  await click('Cancelar');
+  await openMenuFor(renamedName, 'reabrir menu para validar select de Duplicar');
+  await click('Duplicar');
+  await check(`(() => {
+    const sel = document.querySelector('.modal-dialog select');
+    if (!sel) return false;
+    const opts = [...sel.options].map(o => o.textContent.trim());
+    return sel.value === '' && opts[0] === 'Selecione uma coleção...'
+      && !opts.some(o => o.includes('Ecologia'))
+      && opts.some(o => o.includes('Coleção Duplicada'));
+  })()`, 'escolha explicita de destino e ausencia da colecao atual em Duplicar');
+  await check(`(() => {
+    const sel = document.querySelector('.modal-dialog select');
+    const opt = [...sel.options].find(o => o.textContent.includes('Coleção Duplicada'));
+    if (!opt) return false;
+    sel.value = opt.value;
+    sel.dispatchEvent(new Event('change', {bubbles: true}));
+    return true;
+  })()`, 'selecionar Colecao Duplicada em Duplicar');
   await click('Duplicar');
   await visible('Material duplicado para "Coleção Duplicada".');
-  await check('(() => { const b = document.querySelector("button[aria-haspopup=menu]"); if (!b) return false; b.click(); return true; })()', 'abrir menu para mover');
+  await openMenuFor('multi.pdf', 'abrir menu para mover');
   await click('Mover');
+  await check(`(() => {
+    const sel = document.querySelector('.modal-dialog select');
+    const opt = [...sel.options].find(o => o.textContent.includes('Coleção Duplicada'));
+    if (!opt) return false;
+    sel.value = opt.value;
+    sel.dispatchEvent(new Event('change', {bubbles: true}));
+    return true;
+  })()`, 'selecionar Colecao Duplicada em Mover');
   await click('Mover');
-  await visible('Material movido para');
+  await visible('Material movido para "Coleção Duplicada".');
   await check(`(() => {
     const b = [...document.querySelectorAll('nav[aria-label="Coleções"] button')].find(x => x.textContent.includes('Coleção Duplicada'));
     if (!b) return false;
     b.click();
     return true;
   })()`, 'selecionar Coleção Duplicada');
-  await visible('Guia Organizado <img src=x onerror=alert(1)>');
-  await check('(() => { const b = document.querySelector("button[aria-haspopup=menu]"); if (!b) return false; b.click(); return true; })()', 'abrir menu para excluir');
+  const copiedName = `Cópia de ${renamedName}`;
+  await visible(copiedName);
+  await visible('multi.pdf');
+  // B1: abrir material no leitor, abrir modal Renomear, excluir via fetch DELETE, tentar Salvar nome -> 404 limpa modal, leitor e resultados
+  await fill('query', 'estiagem');
+  await click('Pesquisar');
+  await check('document.querySelectorAll(".result").length >= 1', 'resultado visivel antes de excluir via fetch');
+  await click('Abrir no material');
+  await check('!!document.querySelector(".markdown-body")', 'leitor Markdown aberto antes de excluir via fetch');
+  await openMenuFor(copiedName, 'abrir menu para Renomear antes de DELETE externo');
+  await click('Renomear');
+  await check('!!document.querySelector(".modal-dialog")', 'modal Renomear aberto');
+  const { result: delRes, exceptionDetails: delErr } = await call('Runtime.evaluate', {
+    awaitPromise: true,
+    returnByValue: true,
+    expression: `(async () => {
+      const cols = await fetch('/study/v1/collections', { credentials: 'same-origin' }).then(r => r.json());
+      const col = cols.find(c => c.name === 'Coleção Duplicada');
+      const lib = await fetch('/knowledge/v1/collections/' + col.collectionId + '/library', { credentials: 'same-origin' }).then(r => r.json());
+      const mat = lib.items.find(i => i.name.includes('Guia Organizado'));
+      const res = await fetch('/knowledge/v1/collections/' + col.collectionId + '/materials/' + mat.materialId, {
+        method: 'DELETE',
+        credentials: 'same-origin',
+      });
+      return res.status;
+    })()`,
+  });
+  if (delErr || delRes.value !== 202) throw Error('Falha no DELETE externo para B1: ' + (delErr?.text || delRes.value));
+  await click('Salvar nome');
+  await check(`(() => !document.querySelector('.modal-dialog')
+    && !document.querySelector('.markdown-body')
+    && !document.querySelector('.pdf-pages')
+    && document.querySelectorAll('.result').length === 0
+    && document.querySelectorAll('.document').length === 0
+    && !!document.querySelector('[role="alert"]'))()`, 'B1: 404 fecha modal, remove leitor e limpa resultados e catalogo');
+  await click('Atualizar');
+  await openMenuFor('multi.pdf', 'abrir menu para excluir');
   await click('Excluir');
   await click('Confirmar exclusão');
   await visible('Acesso bloqueado');

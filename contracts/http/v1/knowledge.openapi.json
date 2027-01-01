@@ -349,13 +349,36 @@
         }
       }
     },
+    "/collections/{collectionId}/materials/metadata": {
+      "get": {
+        "operationId": "listCollectionMetadata",
+        "summary": "Lista metadados adicionais de organização (nome original) sem alterar o esquema v1 da biblioteca",
+        "parameters": [
+          {"name":"collectionId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "Metadados dos materiais da coleção",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/MaterialMetadataList"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        }
+      }
+    },
     "/collections/{collectionId}/materials/{materialId}/rename": {
       "post": {
         "operationId": "renameMaterial",
-        "summary": "Renomeia um material preservando suas versões e o nome original",
+        "summary": "Renomeia um material preservando suas versões, extensão real e o nome original",
         "parameters": [
           {"name":"collectionId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},
           {"name":"materialId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"Idempotency-Key","in":"header","required":false,"schema":{"type":"string","minLength":1,"maxLength":128}},
           {"$ref":"#/components/parameters/Origin"}
         ],
         "requestBody": {
@@ -367,7 +390,9 @@
                 "additionalProperties": false,
                 "required": ["name"],
                 "properties": {
-                  "name": {"type":"string","minLength":1,"maxLength":255}
+                  "name": {"type":"string","minLength":1,"maxLength":255},
+                  "expectedVersionId": {"type":"string","format":"uuid"},
+                  "expectedName": {"type":"string","minLength":1,"maxLength":255}
                 }
               }
             }
@@ -396,6 +421,7 @@
         "parameters": [
           {"name":"collectionId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},
           {"name":"materialId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"Idempotency-Key","in":"header","required":false,"schema":{"type":"string","minLength":1,"maxLength":128}},
           {"$ref":"#/components/parameters/Origin"}
         ],
         "requestBody": {
@@ -407,7 +433,9 @@
                 "additionalProperties": false,
                 "required": ["targetCollectionId"],
                 "properties": {
-                  "targetCollectionId": {"type":"string","format":"uuid"}
+                  "targetCollectionId": {"type":"string","format":"uuid"},
+                  "expectedVersionId": {"type":"string","format":"uuid"},
+                  "expectedName": {"type":"string","minLength":1,"maxLength":255}
                 }
               }
             }
@@ -432,10 +460,11 @@
     "/collections/{collectionId}/materials/{materialId}/duplicate": {
       "post": {
         "operationId": "duplicateMaterial",
-        "summary": "Duplica um material pronto e suas versões para a mesma ou outra coleção privada com isolamento seguro",
+        "summary": "Duplica exclusivamente a versão atual READY como v1 independente em outra coleção privada compartilhando conteúdo imutável",
         "parameters": [
           {"name":"collectionId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},
           {"name":"materialId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"Idempotency-Key","in":"header","required":false,"schema":{"type":"string","minLength":1,"maxLength":128}},
           {"$ref":"#/components/parameters/Origin"}
         ],
         "requestBody": {
@@ -448,7 +477,9 @@
                 "required": ["targetCollectionId"],
                 "properties": {
                   "targetCollectionId": {"type":"string","format":"uuid"},
-                  "name": {"type":"string","minLength":1,"maxLength":255}
+                  "name": {"type":"string","minLength":1,"maxLength":255},
+                  "expectedVersionId": {"type":"string","format":"uuid"},
+                  "expectedName": {"type":"string","minLength":1,"maxLength":255}
                 }
               }
             }
@@ -506,7 +537,6 @@
               "NOT_FOUND",
               "IDEMPOTENCY_CONFLICT",
               "VERSION_CONFLICT",
-              "CONFLICT",
               "NOT_READY",
               "TOO_LARGE",
               "UNSUPPORTED_MEDIA",
@@ -593,6 +623,23 @@
           "chunkCount": {"type":"integer","minimum":0}
         }
       },
+      "MaterialMetadataItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["materialId","originalName"],
+        "properties": {
+          "materialId": {"type":"string","format":"uuid"},
+          "originalName": {"type":"string","minLength":1,"maxLength":255}
+        }
+      },
+      "MaterialMetadataList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["items"],
+        "properties": {
+          "items": {"type":"array","items":{"$ref":"#/components/schemas/MaterialMetadataItem"}}
+        }
+      },
       "LibraryItem": {
         "type": "object",
         "additionalProperties": false,
@@ -601,7 +648,6 @@
           "materialId": {"type":"string","format":"uuid"},
           "versionId": {"type":"string","format":"uuid"},
           "name": {"type":"string","minLength":1,"maxLength":255},
-          "originalName": {"type":"string","minLength":1,"maxLength":255},
           "status": {"type":"string","enum":["PENDING","PROCESSING","READY","FAILED"]},
           "embeddingStatus": {"type":"string","enum":["NOT_REQUESTED","PENDING","READY","FAILED"]},
           "coverage": {"type":"string","enum":["UNKNOWN","FULL","PARTIAL"]},

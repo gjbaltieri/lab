@@ -66,14 +66,23 @@ class WorkerReadingUxTests(unittest.TestCase):
             "payload": {"materialId": mid, "versionId": vid},
         }
         conn = MagicMock()
-        conn.execute.side_effect = [
-            MagicMock(fetchone=lambda: ("PROCESSING", uuid.uuid4())),
-            MagicMock(fetchone=lambda: (1,)),
-            None,
-            None,
-            None,
-            None,
-        ]
+        new_cid_holder = {}
+
+        def _exec(sql, params=()):
+            if "SELECT status, collection_id FROM materials" in sql:
+                return MagicMock(fetchone=lambda: ("PROCESSING", uuid.uuid4()))
+            if "SELECT 1 FROM material_versions" in sql:
+                return MagicMock(fetchone=lambda: (1,))
+            if "SELECT m.owner_id, v.media_type, v.content_hash" in sql:
+                return MagicMock(fetchone=lambda: (uuid.uuid4(), "text/markdown", "hash1"))
+            if "INSERT INTO material_contents" in sql:
+                new_cid_holder["cid"] = params[0]
+                return None
+            if "SELECT id, storage_key FROM material_contents" in sql:
+                return MagicMock(fetchone=lambda: (new_cid_holder["cid"], vid))
+            return None
+
+        conn.execute.side_effect = _exec
         cur = conn.cursor.return_value.__enter__.return_value
         cur.fetchone.return_value = (1,)
         result = {

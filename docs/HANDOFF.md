@@ -624,3 +624,31 @@ Implementação da **T-007.2 — Organização de materiais (menu `⋮`, renomea
   - `tests/e2e/materials.py`: **passou** (incluindo `T-007.2 OK: rename, duplicate com isolamento pós-exclusão, move e originalName`).
   - `node tests/e2e/browser.mjs`: **passou** (`CT-16 T-007 OK`, incluindo menu `⋮` em largura `375px`, `Renomear` com payload HTML inerte, `Duplicar` com criação inline de coleção, `Mover` e `Excluir`).
 
+## 01/01/2027 — T-007.2 — Gemini / Antigravity — resposta à revisão independente do Codex (`cd1f184`)
+
+Correções completas para todos os bloqueantes (`B1`–`B4`) e os quatro ajustes importantes de `docs/reviews/T-007.2-independent-review.md` na branch `gemini/t-007-2-organization` (`T-007.2` permanece `IN_REVIEW`, sem merge em `main` e sem iniciar `T-008`, orçamento R$ 0 mantido).
+
+> **Solicitação ao Codex:** o parecer `docs/reviews/T-007.2-independent-review.md` estava apenas no worktree local (`codex/t-007-2-independent-review`); solicitamos a publicação da branch de revisão no remoto antes/junto da reconferência.
+
+### Subagentes acionados
+- **Backend Engineer (`gaplab-t0072-backend-fix` · `c08dd000-059d-4e8c-9456-06bd2cdcaa0e`):** `services/knowledge/` (`B2`, `B3`, `B4`, `I1`).
+- **Frontend Engineer (`gaplab-t0072-frontend-fix` · `e06f0339-07e6-4f56-ace9-f02f9ef1a836`):** `apps/web/` (`B1`, `B3`, `B4`, `I1`, `I2`, `I3`).
+- **QA Engineer (`gaplab-t0072-qa-fix` · `7379fb52-f15b-4f56-ace9-f02f9ef1a836`):** suítes E2E `tests/e2e/materials.py` e `tests/e2e/browser.mjs`.
+
+### Correções implementadas
+- **B1 — Privacidade imediata (`Materials.tsx`, `api.ts`, `api.test.ts`):** `handleOrgActionError` e `invalidateOrgPrivacy` fecham imediatamente o modal, fecham o leitor (`PdfViewer`/`MarkdownViewer`), limpam resultados de busca e esvaziam o catálogo ao receber `403`, `404` ou `503` (revalidando a coleção de origem quando apenas o destino falha), mantendo `409`/`400`/`429` como erros recuperáveis no modal.
+- **B2 — Duplicação exclusiva da atual `READY` e identidade imutável (`005_material_organization.sql`, `materials.py`, `jobs.py`, `db.py`):** criada tabela `material_contents` (preparada para embeddings futuros sem implementar `T-009`) com `content_id` em `material_versions` e `chunks`. `duplicate` exige `targetCollectionId != collectionId`, copia exclusivamente `current_version_id` quando `READY` (retornando `409 NOT_READY` se `FAILED`/`PENDING`/`PROCESSING`), gera `v1` independente consumindo `1` material e `1` versão lógica (`49/50` passa, `50/50` falha), e compartilha bytes/trechos/índice sem duplicar arquivos em disco ou linhas em `chunks`. Na reconciliação (`jobs.py`), a origem é revogada imediatamente e `material_contents`/`chunks`/arquivo físico só são removidos após a exclusão do último vínculo sob trava por `owner_id`.
+- **B3 — Idempotência persistente e colisões de conteúdo (`005_material_organization.sql`, `materials.py`, `routes.py`):** criada tabela `organization_idempotency` para `Idempotency-Key` em `rename`, `move` e `duplicate` (mesma chave + payload retorna resposta salva sem reexecutar/cobrar cota; payload divergente retorna `409 IDEMPOTENCY_CONFLICT`); adicionados `expectedVersionId` e `expectedName` (`409 VERSION_CONFLICT`); `move` rejeita colisão de hash de qualquer versão no destino e `duplicate` rejeita colisão da versão atual no destino (`409 VERSION_CONFLICT`).
+- **B4 — Compatibilidade v1 (`knowledge.openapi.json`, `study.openapi.json`, `check_contracts.py`, `materials.py`, `routes.py`, `api.ts`):** removidos `originalName` de `LibraryItem` e `"CONFLICT"` de `Error.code.enum` (preservando os esquemas fechados v1 de `e42c927`) e adicionado endpoint aditivo `GET /knowledge/v1/collections/{collectionId}/materials/metadata` (`listCollectionMetadata`).
+- **Ajustes importantes (`I1`–`I4`):** preservação da extensão real (`.md`/`.pdf`) no backend e edição apenas do nome-base com sufixo fixo na UI (`I1`); exclusão da coleção atual em `Duplicar`, seleção explícita (`Selecione uma coleção...`) e exibição do impacto nas cotas (`I2`); ícone `EllipsisVertical` (`lucide-react`) no canto superior direito dos cards em desktop e mobile `375×812` + restauração de foco no sucesso (`I3`); atualização de `D-011` em `docs/DECISIONS.md` e das cotas por proprietário em `docs/TASKS.md` (`I4`).
+
+### Evidências reais executadas após a última edição
+- `git diff --check e42c927...HEAD`: exit `0`.
+- `contracts/Test-Contracts.ps1`: exit `0` (**31** operações HTTP, **5** exemplos RabbitMQ; aviso parcial para `Test-Json` no PowerShell 5.1).
+- `node --test services/study/tests/study.test.ts`: exit `0` (**8/8** passaram).
+- `npm --prefix apps/web test`, `typecheck` e `build`: exit `0` (**28/28** passaram).
+- `python -B -m unittest discover -s tests -p "test_*.py" -v` (imagem `gaplab-t007-2-fix-knowledge-api`): exit `0` (**64/64** passaram).
+- **Suíte E2E isolada (`gaplab-t007-2-fix`, porta `18159`, limpa com `down -v`):**
+  - `tests/e2e/recovery.py`: **passou** (`CT-05`, `CT-04`, `T005-I6`, `CT-09`).
+  - `tests/e2e/materials.py`: **passou** (`B2`, `B3`, `B4`, `I1`, cota `49/50` e `50/50`, exclusão em ambas as ordens e concorrência via `ThreadPoolExecutor`).
+  - `node tests/e2e/browser.mjs`: **passou** (`CT-16 T-007 OK`, incluindo `B1`, `I1`, `I2`, `I3` em desktop e `375×812`).

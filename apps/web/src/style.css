@@ -86,6 +86,10 @@ mark { background: #fff0bf; color: #173e36; padding: 0 .16em; border-radius: 4px
 .modal-head { margin-top: 0; }
 .modal-head h2 { font-family: Georgia, serif; }
 .modal-subtitle { color: #50655f; font-size: .95rem; margin-top: .25rem; margin-bottom: 1rem; }
+.modal-note { font-size: .9rem; color: #415b52; background: #f7f6ee; border: 1px solid var(--line); border-radius: 10px; padding: .65rem .85rem; margin: 0; }
+.name-with-ext { display: flex; align-items: stretch; gap: .45rem; margin-top: .3rem; }
+.name-with-ext input { margin-top: 0; flex: 1; min-width: 0; }
+.name-ext { display: inline-flex; align-items: center; padding: 0 .75rem; background: #e7eee2; border: 1px solid #95aa9e; border-radius: 9px; font-weight: 600; color: #173e36; white-space: nowrap; }
 .inline-create-wrap { display: grid; gap: .5rem; }
 .inline-create-wrap > button { justify-self: start; }
 .inline-create-box { display: grid; gap: .65rem; padding: .85rem; background: #f7f6ee; border: 1px solid var(--line); border-radius: 12px; }
@@ -133,9 +137,11 @@ mark { background: #fff0bf; color: #173e36; padding: 0 .16em; border-radius: 4px
   .access, .library { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
   .books { display: none; }
   .intro { font-size: 1rem; margin-top: .8rem; }
-  .row, .document { display: grid; grid-template-columns: minmax(0, 1fr); gap: .65rem; }
-  .document > button, .document-actions { justify-self: start; justify-content: flex-start; }
-  .menu-dropdown { left: 0; right: auto; }
+  .row { display: grid; grid-template-columns: minmax(0, 1fr); gap: .65rem; }
+  .document { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: .65rem; }
+  .document.is-deleting { grid-template-columns: minmax(0, 1fr); }
+  .document-actions { justify-self: end; justify-content: flex-end; }
+  .menu-dropdown { right: 0; left: auto; }
   .library aside { padding-bottom: 1rem; border-bottom: 1px solid var(--line); }
   nav { max-height: 13rem; overflow: auto; padding: .4rem; }
   .brand { font-size: 1.15rem; }

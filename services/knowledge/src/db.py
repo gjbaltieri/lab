@@ -7,7 +7,15 @@ import psycopg
 SourceStatus = Literal["READY", "PENDING", "PROCESSING", "FAILED", "DELETING", "DELETED"]
 
 MIGRATIONS = Path(__file__).resolve().parents[1] / "migrations"
-REQUIRED_TABLES = ["materials", "material_versions", "chunks", "outbox_events", "consumed_events"]
+REQUIRED_TABLES = [
+    "materials",
+    "material_versions",
+    "material_contents",
+    "chunks",
+    "outbox_events",
+    "consumed_events",
+    "organization_idempotency",
+]
 MIGRATIONS_LOCK_ID = 748291
 
 
@@ -104,7 +112,7 @@ class PgKnowledgeStore:
                     SELECT m.status, mv.status
                     FROM materials m
                     JOIN material_versions mv ON mv.material_id = m.id
-                    JOIN chunks c ON c.version_id = mv.id
+                    JOIN chunks c ON (c.content_id = mv.content_id OR (c.content_id IS NULL AND c.version_id = mv.id))
                     WHERE m.collection_id = %s
                       AND m.id = %s
                       AND mv.id = %s

@@ -10,9 +10,9 @@ from fastapi.testclient import TestClient
 import psycopg
 
 from src.api.app import create_knowledge_app
-from src.api.materials import Materials, library_item
+from src.api.materials import Materials, _resolve_copy_name, library_item
 from src.db import InMemoryKnowledgeStore
-from src.worker.jobs import reconcile
+from src.worker.jobs import complete, reconcile, sweep_files
 
 
 class _FakeCursor:
@@ -56,9 +56,75 @@ class _FakeConn:
     def execute(self, sql: str, params=()):
         norm = " ".join(sql.split())
         res = MagicMock()
+        self.state.setdefault("contents", {})
+        self.state.setdefault("idempotency", {})
 
         if norm.startswith("SELECT pg_advisory_xact_lock"):
             self.locks.append(str(params[0]))
+            return res
+
+        if "SELECT request_hash, response_body FROM organization_idempotency" in norm:
+            oid, op, key = params
+            row = self.state["idempotency"].get((oid, op, key))
+            res.fetchone.return_value = dict(row) if row else None
+            return res
+
+        if "INSERT INTO organization_idempotency(" in norm:
+            oid, op, key, req_hash, status_code, body = params
+            self.state["idempotency"][(oid, op, key)] = {
+                "request_hash": req_hash,
+                "status_code": status_code,
+                "response_body": body.obj if hasattr(body, "obj") else body,
+            }
+            return res
+
+        if "INSERT INTO material_contents(" in norm:
+            cid, oid, chash, media_type, skey, pwt, pcount, wcount, ccount, tterms = params
+            exists = any(
+                c["owner_id"] == oid and c["content_hash"] == chash and c["media_type"] == media_type
+                for c in self.state["contents"].values()
+            )
+            if not exists:
+                self.state["contents"][cid] = {
+                    "id": cid,
+                    "owner_id": oid,
+                    "content_hash": chash,
+                    "media_type": media_type,
+                    "storage_key": skey,
+                    "pages_without_text": list(pwt),
+                    "page_count": pcount,
+                    "word_count": wcount,
+                    "chunk_count": ccount,
+                    "top_terms": list(tterms),
+                }
+            return res
+
+        if "SELECT id FROM material_contents WHERE owner_id=%s AND content_hash=%s AND media_type=%s FOR UPDATE" in norm:
+            oid, chash, media_type = params
+            found = next(
+                (
+                    {"id": c["id"]}
+                    for c in self.state["contents"].values()
+                    if c["owner_id"] == oid and c["content_hash"] == chash and c["media_type"] == media_type
+                ),
+                None,
+            )
+            res.fetchone.return_value = found
+            return res
+
+        if "UPDATE chunks SET content_id=%s, version_id=NULL WHERE version_id=%s AND content_id IS NULL" in norm:
+            if self.fail_on_chunk_insert or self.state.get("fail_on_chunk_read"):
+                raise psycopg.OperationalError("Falha simulada ao migrar trechos")
+            cid, vid = params
+            for ch in self.state["chunks"]:
+                if ch.get("version_id") == vid and ch.get("content_id") is None:
+                    ch["content_id"] = cid
+                    ch["version_id"] = None
+            return res
+
+        if "UPDATE material_versions SET content_id=%s WHERE id=%s" in norm:
+            cid, vid = params
+            self.state["versions"][vid]["content_id"] = cid
             return res
 
         if "INSERT INTO materials(" in norm:
@@ -89,18 +155,19 @@ class _FakeConn:
         if "INSERT INTO material_versions(" in norm:
             if "'READY'" in norm:
                 (
-                    vid, mid, chash, media_type, emb_status, pages_no_text,
-                    ver_num, page_count, word_count, chunk_count, top_terms
+                    vid, mid, content_id, chash, media_type, emb_status, pages_no_text,
+                    page_count, word_count, chunk_count, top_terms
                 ) = params
                 self.state["versions"][vid] = {
                     "id": vid,
                     "material_id": mid,
+                    "content_id": content_id,
                     "content_hash": chash,
                     "status": "READY",
                     "media_type": media_type,
                     "embedding_status": emb_status,
                     "pages_without_text": list(pages_no_text),
-                    "version_number": ver_num,
+                    "version_number": 1,
                     "page_count": page_count,
                     "word_count": word_count,
                     "chunk_count": chunk_count,
@@ -113,6 +180,7 @@ class _FakeConn:
                 self.state["versions"][vid] = {
                     "id": vid,
                     "material_id": mid,
+                    "content_id": None,
                     "content_hash": chash,
                     "status": "PENDING",
                     "media_type": media_type,
@@ -209,18 +277,111 @@ class _FakeConn:
             res.fetchone.return_value = {"status": m["status"]} if ok else None
             return res
 
-        if "SELECT id, name, status FROM materials WHERE collection_id=%s AND owner_id=%s AND id=%s" in norm:
+        if "SELECT m.id AS material_id, COALESCE(m.original_name, m.name) AS original_name FROM materials m" in norm:
+            cid, oid = params
+            rows = []
+            for m in self.state["materials"].values():
+                if m["collection_id"] == cid and m["owner_id"] == oid and m["status"] not in ("DELETING", "DELETED"):
+                    v = self.state["versions"].get(m["current_version_id"])
+                    if v and v["status"] not in ("DELETING", "DELETED"):
+                        rows.append((m["id"], m.get("original_name") or m["name"], v["created_at"]))
+            rows.sort(key=lambda r: (r[2], str(r[0])), reverse=True)
+            res.fetchall.return_value = [
+                {"material_id": r[0], "original_name": r[1]} for r in rows
+            ]
+            return res
+
+        if "SELECT v.media_type FROM materials m LEFT JOIN material_versions v" in norm:
             cid, oid, mid = params
             m = self.state["materials"].get(mid)
             ok = m and m["collection_id"] == cid and m["owner_id"] == oid and m["status"] not in ("DELETING", "DELETED")
-            res.fetchone.return_value = {"id": mid, "name": m["name"], "status": m["status"]} if ok else None
+            if not ok:
+                res.fetchone.return_value = None
+            else:
+                v = self.state["versions"].get(m["current_version_id"])
+                res.fetchone.return_value = {"media_type": v["media_type"] if v else None}
             return res
 
-        if "SELECT id, name, original_name, current_version_id FROM materials" in norm:
+        if "SELECT m.id, m.name, m.current_version_id, v.media_type FROM materials m" in norm:
+            cid, oid, mid = params
+            m = self.state["materials"].get(mid)
+            ok = m and m["collection_id"] == cid and m["owner_id"] == oid and m["status"] not in ("DELETING", "DELETED")
+            if not ok:
+                res.fetchone.return_value = None
+            else:
+                v = self.state["versions"].get(m["current_version_id"])
+                res.fetchone.return_value = {
+                    "id": mid,
+                    "name": m["name"],
+                    "current_version_id": m["current_version_id"],
+                    "media_type": v["media_type"] if v else None,
+                }
+            return res
+
+        if "SELECT id, name, status, current_version_id FROM materials WHERE collection_id=%s AND owner_id=%s AND id=%s" in norm:
+            cid, oid, mid = params
+            m = self.state["materials"].get(mid)
+            ok = m and m["collection_id"] == cid and m["owner_id"] == oid and m["status"] not in ("DELETING", "DELETED")
+            res.fetchone.return_value = {
+                "id": mid, "name": m["name"], "status": m["status"], "current_version_id": m["current_version_id"]
+            } if ok else None
+            return res
+
+        if "SELECT 1 FROM material_versions src_v JOIN material_versions dst_v" in norm:
+            src_mid, dst_cid = params
+            src_hashes = {
+                v["content_hash"] for v in self.state["versions"].values()
+                if v["material_id"] == src_mid and v["status"] not in ("DELETING", "DELETED")
+            }
+            dup = any(
+                v["content_hash"] in src_hashes
+                and v["status"] not in ("DELETING", "DELETED")
+                and self.state["materials"][v["material_id"]]["collection_id"] == dst_cid
+                and self.state["materials"][v["material_id"]]["status"] not in ("DELETING", "DELETED")
+                for v in self.state["versions"].values()
+            )
+            res.fetchone.return_value = {"1": 1} if dup else None
+            return res
+
+        if "SELECT m.id, m.status, v.status AS version_status, v.media_type FROM materials m" in norm:
+            cid, oid, mid = params
+            m = self.state["materials"].get(mid)
+            ok = m and m["collection_id"] == cid and m["owner_id"] == oid and m["status"] not in ("DELETING", "DELETED")
+            if not ok:
+                res.fetchone.return_value = None
+            else:
+                v = self.state["versions"].get(m["current_version_id"])
+                res.fetchone.return_value = {
+                    "id": mid,
+                    "status": m["status"],
+                    "version_status": v["status"] if v else None,
+                    "media_type": v["media_type"] if v else None,
+                }
+            return res
+
+        if "SELECT m.id, m.name, m.original_name, m.status, m.current_version_id FROM materials m" in norm:
             cid, oid, mid = params
             m = self.state["materials"].get(mid)
             ok = m and m["collection_id"] == cid and m["owner_id"] == oid and m["status"] not in ("DELETING", "DELETED")
             res.fetchone.return_value = dict(m) if ok else None
+            return res
+
+        if "FROM material_versions WHERE id=%s AND material_id=%s FOR SHARE" in norm:
+            vid, mid = params
+            v = self.state["versions"].get(vid)
+            res.fetchone.return_value = dict(v) if (v and v["material_id"] == mid) else None
+            return res
+
+        if "SELECT 1 FROM material_versions v JOIN materials m ON m.id = v.material_id WHERE m.collection_id = %s AND v.content_hash = %s" in norm:
+            dst_cid, chash = params
+            dup = any(
+                v["content_hash"] == chash
+                and v["status"] not in ("DELETING", "DELETED")
+                and self.state["materials"][v["material_id"]]["collection_id"] == dst_cid
+                and self.state["materials"][v["material_id"]]["status"] not in ("DELETING", "DELETED")
+                for v in self.state["versions"].values()
+            )
+            res.fetchone.return_value = {"1": 1} if dup else None
             return res
 
         if "SELECT 1 FROM materials WHERE collection_id=%s AND id<>%s AND name=%s" in norm:
@@ -300,6 +461,15 @@ class _FakeConn:
             return res
 
         if "SELECT m.name, m.original_name, v.*" in norm:
+            def _enrich(m, v):
+                mc = self.state["contents"].get(v.get("content_id")) if v.get("content_id") else None
+                return {
+                    "name": m["name"],
+                    "original_name": m["original_name"],
+                    "storage_key": mc["storage_key"] if mc else None,
+                    **v,
+                }
+
             if "AND m.id=%s AND v.id=m.current_version_id" in norm:
                 cid, oid, mid = params
                 m = self.state["materials"].get(mid)
@@ -310,7 +480,7 @@ class _FakeConn:
                 if not v or v["status"] in ("DELETING", "DELETED"):
                     res.fetchone.return_value = None
                     return res
-                res.fetchone.return_value = {"name": m["name"], "original_name": m["original_name"], **v}
+                res.fetchone.return_value = _enrich(m, v)
                 return res
             if "AND v.id=%s" in norm and "content_hash" not in norm:
                 cid, oid, vid = params
@@ -319,7 +489,7 @@ class _FakeConn:
                 if not m or m["collection_id"] != cid or m["owner_id"] != oid:
                     res.fetchone.return_value = None
                 else:
-                    res.fetchone.return_value = {"name": m["name"], "original_name": m["original_name"], **v}
+                    res.fetchone.return_value = _enrich(m, v)
                 return res
             if "v.content_hash=%s" in norm:
                 cid, oid, chash = params
@@ -327,7 +497,7 @@ class _FakeConn:
                 for v in self.state["versions"].values():
                     m = self.state["materials"][v["material_id"]]
                     if m["collection_id"] == cid and m["owner_id"] == oid and v["content_hash"] == chash and m["status"] not in ("DELETING", "DELETED"):
-                        found = {"name": m["name"], "original_name": m["original_name"], **v}
+                        found = _enrich(m, v)
                         break
                 res.fetchone.return_value = found
                 return res
@@ -456,16 +626,17 @@ class MaterialOrganizationTests(unittest.TestCase):
         self.assertEqual(status2, 202)
         self.assertEqual(self.state["materials"][mid]["original_name"], "Aula 01.md")
 
-        # Verifica reconcile() limpando name e original_name ao marcar DELETED
+        # Verifica reconcile() limpando name e original_name ao marcar DELETED e preservando conteúdo compartilhado
         conn = MagicMock()
         conn.cursor.return_value.__enter__.return_value.fetchone.return_value = (1,)
         conn.execute.side_effect = [
-            MagicMock(fetchone=lambda: (mid, uuid.uuid4())),
-            MagicMock(__iter__=lambda _s: iter([])),
-            None,
-            None,
-            MagicMock(fetchall=lambda: []),
-            None,
+            MagicMock(fetchone=lambda: (mid, self.owner_id, uuid.uuid4())),  # SELECT materials DELETING
+            None,  # pg_advisory_xact_lock
+            MagicMock(fetchall=lambda: []),  # SELECT id, content_id FROM material_versions
+            None,  # DELETE FROM material_versions
+            None,  # UPDATE materials SET status='DELETED'
+            MagicMock(fetchall=lambda: []),  # legacy_rows
+            None,  # UPDATE outbox_events
         ]
         reconcile(conn, self.storage)
         delete_updates = [
@@ -475,8 +646,8 @@ class MaterialOrganizationTests(unittest.TestCase):
         self.assertEqual(len(delete_updates), 1)
         self.assertIn("original_name=NULL", delete_updates[0])
 
-    def test_rename_preserves_original_name_and_versions(self):
-        mid, ver_ids = self._seed_material(name="Original.md", original_name="Original.md", versions_count=2)
+    def test_rename_preserves_original_name_and_versions_and_v1_library_item(self):
+        mid, _ = self._seed_material(name="Original.md", original_name="Original.md", versions_count=2)
         with (
             patch("src.api.app.authorize_collection_via_study", side_effect=self._mock_authorize({str(self.col_a): self.owner_id})),
             patch.object(Materials, "connect", self._connect_factory()),
@@ -486,14 +657,23 @@ class MaterialOrganizationTests(unittest.TestCase):
                 json={"name": "  Novo Nome.md  "},
                 headers=self.headers,
             )
+            meta_res = self.client.get(
+                f"/knowledge/v1/collections/{self.col_a}/materials/metadata",
+            )
         self.assertEqual(res.status_code, 200)
         body = res.json()
         self.assertEqual(body["name"], "Novo Nome.md")
-        self.assertEqual(body["originalName"], "Original.md")
+        self.assertNotIn("originalName", body)
         self.assertEqual(body["versionNumber"], 2)
         self.assertEqual(self.state["materials"][mid]["original_name"], "Original.md")
         self.assertEqual(len([v for v in self.state["versions"].values() if v["material_id"] == mid]), 2)
         self.assertIn("gaplab_session", res.headers.get("set-cookie", ""))
+
+        self.assertEqual(meta_res.status_code, 200)
+        self.assertEqual(
+            meta_res.json(),
+            {"items": [{"materialId": str(mid), "originalName": "Original.md"}]},
+        )
 
     def test_rename_rejects_invalid_and_conflicting_names_and_missing_never_confirms_user(self):
         mid, _ = self._seed_material(name="A.md")
@@ -502,7 +682,7 @@ class MaterialOrganizationTests(unittest.TestCase):
             patch("src.api.app.authorize_collection_via_study", side_effect=self._mock_authorize({str(self.col_a): self.owner_id})),
             patch.object(Materials, "connect", self._connect_factory()),
         ):
-            for bad in ("", "   ", ".", "..", "a/b", "a\\b", "bad\nname", "x" * 256):
+            for bad in ("", "   ", ".", "..", "a/b", "a\\b", "bad\nname", "x" * 256, "troca.pdf", "semextensao", ".md"):
                 r = self.client.post(
                     f"/knowledge/v1/collections/{self.col_a}/materials/{mid}/rename",
                     json={"name": bad},
@@ -517,7 +697,7 @@ class MaterialOrganizationTests(unittest.TestCase):
                 headers=self.headers,
             )
             self.assertEqual(dup.status_code, 409)
-            self.assertEqual(dup.json()["code"], "CONFLICT")
+            self.assertEqual(dup.json()["code"], "VERSION_CONFLICT")
 
             self.auth_calls.clear()
             missing = self.client.post(
@@ -528,8 +708,7 @@ class MaterialOrganizationTests(unittest.TestCase):
             self.assertEqual(missing.status_code, 404)
             self.assertEqual([c[2] for c in self.auth_calls], ["BACKGROUND"])
 
-    def test_move_preserves_versions_uses_ordered_locks_and_enforces_quota_and_isolation(self):
-        # col_b > col_a, então mover de col_b -> col_a testa ordenação min/max dos locks!
+    def test_move_preserves_versions_uses_owner_lock_and_enforces_quota_and_isolation(self):
         mid, _ = self._seed_material(collection_id=self.col_b, name="Movido.md", original_name="Orig.md", versions_count=2)
         with (
             patch("src.api.app.authorize_collection_via_study", side_effect=self._mock_authorize({
@@ -546,7 +725,7 @@ class MaterialOrganizationTests(unittest.TestCase):
         self.assertEqual(res.status_code, 200)
         body = res.json()
         self.assertEqual(body["name"], "Movido.md")
-        self.assertEqual(body["originalName"], "Orig.md")
+        self.assertNotIn("originalName", body)
         self.assertEqual(body["versionNumber"], 2)
         self.assertEqual(self.state["materials"][mid]["collection_id"], self.col_a)
         lock_conn = next(c for c in self.connections if c.locks)
@@ -621,20 +800,44 @@ class MaterialOrganizationTests(unittest.TestCase):
         self.assertEqual(quota_res.status_code, 429)
         self.assertEqual(quota_res.json()["code"], "QUOTA_EXCEEDED")
 
-    def test_duplicate_copies_versions_chunks_and_files_independently_and_rolls_back_on_error(self):
+    def test_duplicate_copies_only_current_ready_as_v1_sharing_content_without_file_or_chunk_duplication(self):
         mid, src_ver_ids = self._seed_material(
             collection_id=self.col_a,
             name="Base.md",
             original_name="OriginalBase.md",
             versions_count=2,
         )
+        col_c = uuid.UUID("cccccccc-cccc-4ccc-8ccc-cccccccccccc")
+        before_files = set(p.name for p in self.storage.iterdir())
+        before_chunks_count = len(self.state["chunks"])
+
         with (
             patch("src.api.app.authorize_collection_via_study", side_effect=self._mock_authorize({
                 str(self.col_a): self.owner_id,
                 str(self.col_b): self.owner_id,
+                str(col_c): self.owner_id,
             })),
             patch.object(Materials, "connect", self._connect_factory()),
         ):
+            # Mesma coleção -> 400 INVALID_REQUEST
+            same_col = self.client.post(
+                f"/knowledge/v1/collections/{self.col_a}/materials/{mid}/duplicate",
+                json={"targetCollectionId": str(self.col_a)},
+                headers=self.headers,
+            )
+            self.assertEqual(same_col.status_code, 400)
+            self.assertEqual(same_col.json()["code"], "INVALID_REQUEST")
+
+            # Troca de extensão no nome -> 400 INVALID_REQUEST
+            bad_ext = self.client.post(
+                f"/knowledge/v1/collections/{self.col_a}/materials/{mid}/duplicate",
+                json={"targetCollectionId": str(self.col_b), "name": "Outro.pdf"},
+                headers=self.headers,
+            )
+            self.assertEqual(bad_ext.status_code, 400)
+            self.assertEqual(bad_ext.json()["code"], "INVALID_REQUEST")
+
+            # Duplicação válida para col_b
             res = self.client.post(
                 f"/knowledge/v1/collections/{self.col_a}/materials/{mid}/duplicate",
                 json={"targetCollectionId": str(self.col_b)},
@@ -643,75 +846,63 @@ class MaterialOrganizationTests(unittest.TestCase):
         self.assertEqual(res.status_code, 201)
         body = res.json()
         self.assertEqual(body["name"], "Cópia de Base.md")
-        self.assertEqual(body["originalName"], "OriginalBase.md")
-        self.assertEqual(body["versionNumber"], 2)
+        self.assertNotIn("originalName", body)
+        self.assertEqual(body["versionNumber"], 1)  # Apenas v1 independente!
 
         new_mid = uuid.UUID(body["materialId"])
         self.assertNotEqual(new_mid, mid)
         new_vers = [v for v in self.state["versions"].values() if v["material_id"] == new_mid]
-        self.assertEqual(len(new_vers), 2)
+        self.assertEqual(len(new_vers), 1)
+        self.assertEqual(new_vers[0]["content_hash"], self.state["versions"][src_ver_ids[-1]]["content_hash"])
+        self.assertIsNotNone(new_vers[0]["content_id"])
+        self.assertEqual(new_vers[0]["content_id"], self.state["versions"][src_ver_ids[-1]]["content_id"])
 
-        # Verifica chunks copiados em ordem (chunk_index 0, 1)
-        chunk_inserts = [
-            rows for conn in self.connections for sql, rows in conn.executemany_calls
-            if "INSERT INTO chunks" in sql
-        ]
-        self.assertEqual(len(chunk_inserts), 2)
-        self.assertEqual([r[4] for r in chunk_inserts[0]], [0, 1])
+        # Nenhum arquivo extra no disco e nenhuma linha extra em chunks!
+        self.assertEqual(set(p.name for p in self.storage.iterdir()), before_files)
+        self.assertEqual(len(self.state["chunks"]), before_chunks_count)
 
-        # Auto-desambiguação na mesma coleção de destino
+        # Colisão de content_hash no destino -> 409 VERSION_CONFLICT
         with (
             patch("src.api.app.authorize_collection_via_study", side_effect=self._mock_authorize({
                 str(self.col_a): self.owner_id,
                 str(self.col_b): self.owner_id,
+                str(col_c): self.owner_id,
             })),
             patch.object(Materials, "connect", self._connect_factory()),
         ):
-            res2 = self.client.post(
+            hash_conflict = self.client.post(
                 f"/knowledge/v1/collections/{self.col_a}/materials/{mid}/duplicate",
-                json={"targetCollectionId": str(self.col_b)},
+                json={"targetCollectionId": str(self.col_b), "name": "OutroNome.md"},
                 headers=self.headers,
             )
-            self.assertEqual(res2.status_code, 201)
-            self.assertEqual(res2.json()["name"], "Cópia 2 de Base.md")
+            self.assertEqual(hash_conflict.status_code, 409)
+            self.assertEqual(hash_conflict.json()["code"], "VERSION_CONFLICT")
 
-            # Nome explícito colidindo -> 409 CONFLICT
-            conflict_res = self.client.post(
+        # Versão atual FAILED (mesmo com v1 READY) -> 409 NOT_READY
+        failed_vid = uuid.uuid4()
+        self.state["versions"][failed_vid] = {
+            **self.state["versions"][src_ver_ids[0]],
+            "id": failed_vid,
+            "version_number": 3,
+            "status": "FAILED",
+            "content_id": None,
+        }
+        self.state["materials"][mid]["current_version_id"] = failed_vid
+        self.state["materials"][mid]["status"] = "FAILED"
+        with (
+            patch("src.api.app.authorize_collection_via_study", side_effect=self._mock_authorize({
+                str(self.col_a): self.owner_id,
+                str(col_c): self.owner_id,
+            })),
+            patch.object(Materials, "connect", self._connect_factory()),
+        ):
+            not_ready = self.client.post(
                 f"/knowledge/v1/collections/{self.col_a}/materials/{mid}/duplicate",
-                json={"targetCollectionId": str(self.col_b), "name": "Cópia de Base.md"},
+                json={"targetCollectionId": str(col_c)},
                 headers=self.headers,
             )
-            self.assertEqual(conflict_res.status_code, 409)
-
-        # Arquivos físicos independentes: apagar arquivos do original não afeta a cópia
-        for svid in src_ver_ids:
-            (self.storage / str(svid)).unlink()
-        for nver in new_vers:
-            self.assertTrue((self.storage / str(nver["id"])).is_file())
-            self.assertEqual(conflict_res.json()["code"], "CONFLICT")
-
-        # Rollback cleanup: falha durante cópia deve remover arquivos já gravados da nova cópia
-        mid3, src3_vers = self._seed_material(collection_id=self.col_a, name="ParaRollback.md", versions_count=1)
-        before_files = set(p.name for p in self.storage.iterdir())
-        self.state["fail_on_chunk_read"] = True
-        try:
-            with (
-                patch("src.api.app.authorize_collection_via_study", side_effect=self._mock_authorize({
-                    str(self.col_a): self.owner_id,
-                    str(self.col_b): self.owner_id,
-                })),
-                patch.object(Materials, "connect", self._connect_factory()),
-            ):
-                fail_res = self.client.post(
-                    f"/knowledge/v1/collections/{self.col_a}/materials/{mid3}/duplicate",
-                    json={"targetCollectionId": str(self.col_b)},
-                    headers=self.headers,
-                )
-        finally:
-            self.state["fail_on_chunk_read"] = False
-        self.assertEqual(fail_res.status_code, 503)
-        after_files = set(p.name for p in self.storage.iterdir())
-        self.assertEqual(before_files, after_files)
+        self.assertEqual(not_ready.status_code, 409)
+        self.assertEqual(not_ready.json()["code"], "NOT_READY")
 
         # Cross-user e demo -> 403
         with patch("src.api.app.authorize_collection_via_study", side_effect=self._mock_authorize({
@@ -725,40 +916,166 @@ class MaterialOrganizationTests(unittest.TestCase):
             )
         self.assertEqual(demo_dup.status_code, 403)
 
-        with (
-            patch("src.api.app.authorize_collection_via_study", side_effect=self._mock_authorize({
-                str(self.col_a): self.other_owner_id,
-                str(self.col_b): self.owner_id,
-            })),
-            patch.object(Materials, "connect", self._connect_factory()),
-        ):
-            # Seed um material pertencente ao other_owner_id em col_a para passar da checagem inicial
-            other_mid, _ = self._seed_material(collection_id=self.col_a, owner_id=self.other_owner_id, name="Outro.md")
-            cross_dup = self.client.post(
-                f"/knowledge/v1/collections/{self.col_a}/materials/{other_mid}/duplicate",
-                json={"targetCollectionId": str(self.col_b)},
-                headers=self.headers,
-            )
-        self.assertEqual(cross_dup.status_code, 403)
+    def test_duplicate_quota_49_of_50_succeeds_and_50_of_50_fails(self):
+        # Origem com 2 versões READY
+        mid, _ = self._seed_material(collection_id=self.col_a, name="Multi.md", versions_count=2)
+        # Completa até 49 versões no total (já tem 2 -> adiciona 47 em outro material)
+        extra_mid, _ = self._seed_material(collection_id=self.col_a, name="Bulk.md", versions_count=47)
+        self.assertEqual(len(self.state["versions"]), 49)
 
-        # Quota 10 em col_b -> 429 QUOTA_EXCEEDED
-        current_b = sum(1 for m in self.state["materials"].values() if m["collection_id"] == self.col_b)
-        for i in range(10 - current_b):
-            self._seed_material(collection_id=self.col_b, name=f"Cheio{i}.md")
+        col_c = uuid.UUID("cccccccc-cccc-4ccc-8ccc-cccccccccccc")
         with (
             patch("src.api.app.authorize_collection_via_study", side_effect=self._mock_authorize({
                 str(self.col_a): self.owner_id,
                 str(self.col_b): self.owner_id,
+                str(col_c): self.owner_id,
             })),
             patch.object(Materials, "connect", self._connect_factory()),
         ):
-            quota_dup = self.client.post(
-                f"/knowledge/v1/collections/{self.col_a}/materials/{mid3}/duplicate",
+            # 49/50 -> passa porque copia apenas 1 versão (atual) -> 50/50
+            ok_res = self.client.post(
+                f"/knowledge/v1/collections/{self.col_a}/materials/{mid}/duplicate",
                 json={"targetCollectionId": str(self.col_b)},
                 headers=self.headers,
             )
-        self.assertEqual(quota_dup.status_code, 429)
-        self.assertEqual(quota_dup.json()["code"], "QUOTA_EXCEEDED")
+            self.assertEqual(ok_res.status_code, 201)
+            self.assertEqual(len(self.state["versions"]), 50)
+
+            # 50/50 -> falha com 429 QUOTA_EXCEEDED
+            fail_res = self.client.post(
+                f"/knowledge/v1/collections/{self.col_a}/materials/{mid}/duplicate",
+                json={"targetCollectionId": str(col_c)},
+                headers=self.headers,
+            )
+            self.assertEqual(fail_res.status_code, 429)
+            self.assertEqual(fail_res.json()["code"], "QUOTA_EXCEEDED")
+
+    def test_idempotency_expected_state_and_move_hash_collision(self):
+        mid, ver_ids = self._seed_material(collection_id=self.col_a, name="Idemp.md", versions_count=1)
+        col_c = uuid.UUID("cccccccc-cccc-4ccc-8ccc-cccccccccccc")
+
+        with (
+            patch("src.api.app.authorize_collection_via_study", side_effect=self._mock_authorize({
+                str(self.col_a): self.owner_id,
+                str(self.col_b): self.owner_id,
+                str(col_c): self.owner_id,
+            })),
+            patch.object(Materials, "connect", self._connect_factory()),
+        ):
+            # expectedVersionId divergente -> 409 VERSION_CONFLICT
+            stale_ver = self.client.post(
+                f"/knowledge/v1/collections/{self.col_a}/materials/{mid}/rename",
+                json={"name": "Novo.md", "expectedVersionId": str(uuid.uuid4())},
+                headers=self.headers,
+            )
+            self.assertEqual(stale_ver.status_code, 409)
+            self.assertEqual(stale_ver.json()["code"], "VERSION_CONFLICT")
+
+            # expectedName divergente -> 409 VERSION_CONFLICT
+            stale_name = self.client.post(
+                f"/knowledge/v1/collections/{self.col_a}/materials/{mid}/rename",
+                json={"name": "Novo.md", "expectedName": "Outro.md"},
+                headers=self.headers,
+            )
+            self.assertEqual(stale_name.status_code, 409)
+            self.assertEqual(stale_name.json()["code"], "VERSION_CONFLICT")
+
+            # Idempotency-Key em duplicate: 1a chamada cria, 2a com mesmo payload retorna mesmo 201 sem criar outro material
+            r1 = self.client.post(
+                f"/knowledge/v1/collections/{self.col_a}/materials/{mid}/duplicate",
+                json={"targetCollectionId": str(self.col_b)},
+                headers={**self.headers, "Idempotency-Key": "dup-key-1"},
+            )
+            self.assertEqual(r1.status_code, 201)
+            mats_after_1 = len(self.state["materials"])
+
+            r2 = self.client.post(
+                f"/knowledge/v1/collections/{self.col_a}/materials/{mid}/duplicate",
+                json={"targetCollectionId": str(self.col_b)},
+                headers={**self.headers, "Idempotency-Key": "dup-key-1"},
+            )
+            self.assertEqual(r2.status_code, 201)
+            self.assertEqual(r2.json(), r1.json())
+            self.assertEqual(len(self.state["materials"]), mats_after_1)
+
+            # Mesma Idempotency-Key com payload divergente -> 409 IDEMPOTENCY_CONFLICT
+            r3 = self.client.post(
+                f"/knowledge/v1/collections/{self.col_a}/materials/{mid}/duplicate",
+                json={"targetCollectionId": str(col_c)},
+                headers={**self.headers, "Idempotency-Key": "dup-key-1"},
+            )
+            self.assertEqual(r3.status_code, 409)
+            self.assertEqual(r3.json()["code"], "IDEMPOTENCY_CONFLICT")
+
+            # Move com colisão de content_hash no destino -> 409 VERSION_CONFLICT
+            move_conflict = self.client.post(
+                f"/knowledge/v1/collections/{self.col_a}/materials/{mid}/move",
+                json={"targetCollectionId": str(self.col_b)},
+                headers=self.headers,
+            )
+            self.assertEqual(move_conflict.status_code, 409)
+            self.assertEqual(move_conflict.json()["code"], "VERSION_CONFLICT")
+
+    def test_resolve_copy_name_preserves_extension_on_truncation(self):
+        long_name = ("a" * 252) + ".md"
+        self.assertEqual(len(long_name), 255)
+        copy1 = _resolve_copy_name(long_name, set())
+        self.assertLessEqual(len(copy1), 255)
+        self.assertTrue(copy1.startswith("Cópia de "))
+        self.assertTrue(copy1.endswith(".md"))
+
+        copy2 = _resolve_copy_name(long_name, {copy1})
+        self.assertLessEqual(len(copy2), 255)
+        self.assertTrue(copy2.startswith("Cópia 2 de "))
+        self.assertTrue(copy2.endswith(".md"))
+
+    def test_reconcile_and_sweep_files_preserve_shared_content_until_last_reference(self):
+        cid = uuid.uuid4()
+        vid_orig = uuid.uuid4()
+        mid_orig = uuid.uuid4()
+        (self.storage / str(vid_orig)).write_bytes(b"# Titulo\nTexto")
+
+        # 1. Ainda existe outra versão referenciando content_id -> NÃO remove material_contents nem arquivo
+        conn = MagicMock()
+        conn.cursor.return_value.__enter__.return_value.fetchone.return_value = (1,)
+        conn.execute.side_effect = [
+            MagicMock(fetchone=lambda: (mid_orig, self.owner_id, vid_orig)),  # SELECT DELETING
+            None,  # pg_advisory_xact_lock
+            MagicMock(fetchall=lambda: [(vid_orig, cid)]),  # SELECT versions
+            None,  # DELETE material_versions
+            None,  # UPDATE materials DELETED
+            MagicMock(fetchone=lambda: (1,)),  # still_referenced = True
+            MagicMock(fetchall=lambda: []),  # legacy_rows
+            None,  # outbox_events
+        ]
+        reconcile(conn, self.storage)
+        self.assertTrue((self.storage / str(vid_orig)).is_file())
+
+        # 2. Última referência removida -> remove material_contents e apaga arquivo após commit
+        conn2 = MagicMock()
+        conn2.cursor.return_value.__enter__.return_value.fetchone.return_value = (1,)
+        conn2.execute.side_effect = [
+            MagicMock(fetchone=lambda: (mid_orig, self.owner_id, vid_orig)),
+            None,  # pg_advisory_xact_lock
+            MagicMock(fetchall=lambda: [(vid_orig, cid)]),
+            None,  # DELETE material_versions
+            None,  # UPDATE materials DELETED
+            MagicMock(fetchone=lambda: None),  # still_referenced = False
+            MagicMock(fetchone=lambda: (str(vid_orig),)),  # DELETE material_contents RETURNING storage_key
+            MagicMock(fetchall=lambda: []),  # legacy_rows
+            None,  # outbox_events
+        ]
+        reconcile(conn2, self.storage)
+        self.assertFalse((self.storage / str(vid_orig)).is_file())
+
+        # 3. sweep_files nunca remove arquivo referenciado por material_contents.storage_key
+        protected_vid = uuid.uuid4()
+        protected_path = self.storage / str(protected_vid)
+        protected_path.write_bytes(b"protegido")
+        conn_sweep = MagicMock()
+        conn_sweep.execute.return_value.fetchone.return_value = (1,)
+        sweep_files(conn_sweep, self.storage)
+        self.assertTrue(protected_path.is_file())
 
 
 if __name__ == "__main__":

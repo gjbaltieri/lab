@@ -98,6 +98,7 @@ def complete(conn, msg, run_id, attempts, result, error):
 
     transient = error == "PROCESSING_FAILED"
     extra = {}
+    content_id = None
     if transient and attempts < MAX_ATTEMPTS:
         status, kind = "PENDING", COMMAND
         extra["delay"] = 2 ** attempts
@@ -107,16 +108,50 @@ def complete(conn, msg, run_id, attempts, result, error):
     else:
         status, kind = "READY", "DocumentReady.v1"
         extra["collectionId"] = str(material[1])
-        with conn.cursor() as cur:
-            cur.executemany("""
-                INSERT INTO chunks(id, version_id, chunk_index, page_or_section, content)
-                VALUES (%s,%s,%s,%s,%s)
-            """, [(uuid4(), vid, idx, str(next(iter(loc.values()))), content)
-                  for idx, (loc, content) in enumerate(result["chunks"])])
+        owner_id, media_type, content_hash = conn.execute("""
+            SELECT m.owner_id, v.media_type, v.content_hash
+            FROM materials m JOIN material_versions v ON v.material_id=m.id
+            WHERE m.id=%s AND v.id=%s
+        """, (mid, vid)).fetchone()
+        new_cid = uuid4()
+        conn.execute("""
+            INSERT INTO material_contents(
+                id, owner_id, content_hash, media_type, storage_key,
+                pages_without_text, page_count, word_count, chunk_count, top_terms
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (owner_id, content_hash, media_type) DO NOTHING
+        """, (
+            new_cid,
+            owner_id,
+            content_hash,
+            media_type,
+            str(vid),
+            result["missing"],
+            result.get("pageCount"),
+            result.get("wordCount", 0),
+            result.get("chunkCount", len(result["chunks"])),
+            result.get("topTerms", []),
+        ))
+        content_row = conn.execute("""
+            SELECT id, storage_key FROM material_contents
+            WHERE owner_id=%s AND content_hash=%s AND media_type=%s
+            FOR UPDATE
+        """, (owner_id, content_hash, media_type)).fetchone()
+        content_id, storage_key = content_row[0], content_row[1]
+        if content_id == new_cid:
+            with conn.cursor() as cur:
+                cur.executemany("""
+                    INSERT INTO chunks(id, version_id, content_id, chunk_index, page_or_section, content)
+                    VALUES (%s, NULL, %s, %s, %s, %s)
+                """, [(uuid4(), content_id, idx, str(next(iter(loc.values()))), content)
+                      for idx, (loc, content) in enumerate(result["chunks"])])
+        elif storage_key is None:
+            conn.execute("UPDATE material_contents SET storage_key=%s WHERE id=%s", (str(vid), content_id))
     conn.execute("""
         UPDATE material_versions SET status=%s, pages_without_text=%s,
             error_code=%s, page_count=%s, word_count=%s, chunk_count=%s, top_terms=%s,
-            run_id=NULL, lease_until=NULL WHERE id=%s
+            content_id=%s, run_id=NULL, lease_until=NULL WHERE id=%s
     """, (
         status,
         result["missing"] if result else [],
@@ -125,6 +160,7 @@ def complete(conn, msg, run_id, attempts, result, error):
         result.get("wordCount", 0) if result else 0,
         result.get("chunkCount", len(result["chunks"])) if result else 0,
         result.get("topTerms", []) if result else [],
+        content_id,
         vid,
     ))
     conn.execute("UPDATE materials SET status=%s WHERE id=%s AND current_version_id=%s",
@@ -225,19 +261,49 @@ def _reconcile_legacy_version(conn, storage: Path, vid, media_type: str, content
 
 
 def reconcile(conn, storage: Path):
+    files_to_unlink: list[Path] = []
     with conn.transaction():
         deleting = conn.execute("""
-            SELECT id, current_version_id FROM materials WHERE status='DELETING'
+            SELECT id, owner_id, current_version_id FROM materials WHERE status='DELETING'
             ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED
         """).fetchone()
         if deleting:
-            mid, vid = deleting
-            for (version,) in conn.execute("SELECT id FROM material_versions WHERE material_id=%s", (mid,)):
-                (storage / str(version)).unlink(missing_ok=True)
-            # O cascade apaga todos os trechos e seus índices na mesma transação.
+            mid, owner_id, vid = deleting
+            conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (str(owner_id),))
+            versions = conn.execute(
+                "SELECT id, content_id FROM material_versions WHERE material_id=%s",
+                (mid,),
+            ).fetchall()
+            content_ids = {row[1] for row in versions if row[1] is not None}
+            legacy_version_ids = [row[0] for row in versions if row[1] is None]
+
+            # Remove apenas os vínculos lógicos da origem e revoga o acesso imediatamente.
             conn.execute("DELETE FROM material_versions WHERE material_id=%s", (mid,))
             conn.execute("UPDATE materials SET status='DELETED', name=NULL, original_name=NULL WHERE id=%s", (mid,))
             enqueue(conn, "DocumentDeleted.v1", str(mid), str(vid), str(uuid4()))
+
+            for legacy_vid in legacy_version_ids:
+                still_used = conn.execute(
+                    "SELECT 1 FROM material_contents WHERE storage_key=%s LIMIT 1",
+                    (str(legacy_vid),),
+                ).fetchone()
+                if not still_used:
+                    files_to_unlink.append(storage / str(legacy_vid))
+
+            for cid in content_ids:
+                still_referenced = conn.execute(
+                    "SELECT 1 FROM material_versions WHERE content_id=%s LIMIT 1",
+                    (cid,),
+                ).fetchone()
+                if not still_referenced:
+                    mc = conn.execute(
+                        "DELETE FROM material_contents WHERE id=%s RETURNING storage_key",
+                        (cid,),
+                    ).fetchone()
+                    if mc and mc[0]:
+                        files_to_unlink.append(storage / mc[0])
+    for path in files_to_unlink:
+        path.unlink(missing_ok=True)
 
     legacy_rows = conn.execute("""
         SELECT v.id, v.media_type, v.content_hash
@@ -292,8 +358,21 @@ def sweep_files(conn, storage: Path):
                 continue
             if str(UUID(path.stem)) != path.stem:
                 continue
-            row = conn.execute("SELECT status FROM material_versions WHERE id=%s", (path.stem,)).fetchone()
-            if (row and row[0] == "FAILED") or (not row and path.stat().st_mtime < cutoff):
+            in_contents = conn.execute(
+                "SELECT 1 FROM material_contents WHERE storage_key=%s LIMIT 1",
+                (path.stem,),
+            ).fetchone()
+            if in_contents:
+                continue
+            row = conn.execute(
+                "SELECT status, content_id FROM material_versions WHERE id=%s",
+                (path.stem,),
+            ).fetchone()
+            if (
+                (row and row[0] == "FAILED")
+                or (row and row[0] == "READY" and row[1] is not None)
+                or (not row and path.stat().st_mtime < cutoff)
+            ):
                 path.unlink(missing_ok=True)
         except (FileNotFoundError, ValueError):
             continue

@@ -11,12 +11,15 @@ export interface Material {
   materialId: string;
   versionId: string;
   name: string;
-  originalName?: string;
   status: 'PENDING' | 'PROCESSING' | 'READY' | 'FAILED';
   embeddingStatus?: 'NOT_REQUESTED' | 'PENDING' | 'READY' | 'FAILED';
   errorCode?: 'INVALID_DOCUMENT' | 'NO_EXTRACTABLE_TEXT' | 'PAGE_LIMIT_EXCEEDED' | 'PROCESSING_FAILED';
   coverage: 'UNKNOWN' | 'FULL' | 'PARTIAL';
   pagesWithoutText: number[];
+}
+export interface MaterialMetadataItem {
+  materialId: string;
+  originalName: string;
 }
 export interface LibraryStats {
   pageCount?: number;
@@ -50,9 +53,11 @@ export interface ChunkContext {
 
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  code?: string;
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -88,6 +93,7 @@ async function fetchWithRetry(url: string, options: RequestInit = {}): Promise<R
     const { status } = response;
     if (response.ok) return response;
     const data = await response.json().catch(() => null);
+    const code = typeof data?.code === 'string' ? data.code : undefined;
     const message = data?.message || (status === 413 ? 'Arquivo acima do limite.' : 'Não foi possível concluir a operação.');
     if (status === 429 || status === 503) {
       const delay = retryDelay(response.headers.get('Retry-After'));
@@ -96,9 +102,9 @@ async function fetchWithRetry(url: string, options: RequestInit = {}): Promise<R
         continue;
       }
       throw new ApiError(status, data?.retryable === false ? message :
-        `${message} Tente novamente em ${Math.ceil(delay / 1000)} s.`);
+        `${message} Tente novamente em ${Math.ceil(delay / 1000)} s.`, code);
     }
-    throw new ApiError(status, message);
+    throw new ApiError(status, message, code);
   }
 }
 
@@ -107,8 +113,10 @@ export async function request<T>(url: string, options: RequestInit = {}): Promis
   return response.status === 204 ? undefined as T : response.json();
 }
 
-export function post(body: object): RequestInit {
-  return { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+export function post(body: object, idempotencyKey?: string): RequestInit {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
+  return { method: 'POST', headers, body: JSON.stringify(body) };
 }
 
 export function upload(file: File): RequestInit {
@@ -146,15 +154,38 @@ export function getCollectionLibrary(base: string, signal?: AbortSignal) {
   return request<{ items: LibraryItem[] }>(`${base}/library`, { signal });
 }
 
+export function listCollectionMetadata(base: string, signal?: AbortSignal) {
+  return request<{ items: MaterialMetadataItem[] }>(`${base}/materials/metadata`, { signal });
+}
+
+export interface OrgMutationOptions {
+  idempotencyKey?: string;
+  expectedVersionId?: string;
+  expectedName?: string;
+  signal?: AbortSignal;
+}
+
+function normalizeMutationOptions(optionsOrSignal?: OrgMutationOptions | AbortSignal): OrgMutationOptions {
+  if (!optionsOrSignal) return {};
+  if (optionsOrSignal instanceof AbortSignal) {
+    return { signal: optionsOrSignal };
+  }
+  return optionsOrSignal;
+}
+
 export function renameMaterial(
   base: string,
   materialId: string,
   name: string,
-  signal?: AbortSignal,
+  optionsOrSignal?: OrgMutationOptions | AbortSignal,
 ) {
+  const opts = normalizeMutationOptions(optionsOrSignal);
+  const body: { name: string; expectedVersionId?: string; expectedName?: string } = { name };
+  if (opts.expectedVersionId) body.expectedVersionId = opts.expectedVersionId;
+  if (opts.expectedName) body.expectedName = opts.expectedName;
   return request<LibraryItem>(`${base}/materials/${materialId}/rename`, {
-    ...post({ name }),
-    signal,
+    ...post(body, opts.idempotencyKey),
+    signal: opts.signal,
   });
 }
 
@@ -162,11 +193,15 @@ export function moveMaterial(
   base: string,
   materialId: string,
   targetCollectionId: string,
-  signal?: AbortSignal,
+  optionsOrSignal?: OrgMutationOptions | AbortSignal,
 ) {
+  const opts = normalizeMutationOptions(optionsOrSignal);
+  const body: { targetCollectionId: string; expectedVersionId?: string; expectedName?: string } = { targetCollectionId };
+  if (opts.expectedVersionId) body.expectedVersionId = opts.expectedVersionId;
+  if (opts.expectedName) body.expectedName = opts.expectedName;
   return request<LibraryItem>(`${base}/materials/${materialId}/move`, {
-    ...post({ targetCollectionId }),
-    signal,
+    ...post(body, opts.idempotencyKey),
+    signal: opts.signal,
   });
 }
 
@@ -175,20 +210,50 @@ export function duplicateMaterial(
   materialId: string,
   targetCollectionId: string,
   name?: string,
-  signal?: AbortSignal,
+  optionsOrSignal?: OrgMutationOptions | AbortSignal,
 ) {
-  const body: { targetCollectionId: string; name?: string } = { targetCollectionId };
+  const opts = normalizeMutationOptions(optionsOrSignal);
+  const body: {
+    targetCollectionId: string;
+    name?: string;
+    expectedVersionId?: string;
+    expectedName?: string;
+  } = { targetCollectionId };
   const trimmed = name?.trim();
   if (trimmed) body.name = trimmed;
+  if (opts.expectedVersionId) body.expectedVersionId = opts.expectedVersionId;
+  if (opts.expectedName) body.expectedName = opts.expectedName;
   return request<LibraryItem>(`${base}/materials/${materialId}/duplicate`, {
-    ...post(body),
-    signal,
+    ...post(body, opts.idempotencyKey),
+    signal: opts.signal,
   });
 }
 
-export function defaultDuplicateName(name: string): string {
-  const base = name.trim() || 'material';
-  return `Cópia de ${base}`.slice(0, 255);
+export function splitMaterialName(
+  name: string,
+  mediaType?: LibraryItem['mediaType'],
+): { baseName: string; extension: string } {
+  const trimmed = name.trim();
+  if (mediaType === 'application/pdf') {
+    const match = trimmed.match(/^(.*?)(\.pdf)$/i);
+    if (match && match[1]) return { baseName: match[1], extension: match[2] };
+    return { baseName: trimmed, extension: '.pdf' };
+  }
+  if (mediaType === 'text/markdown') {
+    const match = trimmed.match(/^(.*?)(\.(?:md|markdown))$/i);
+    if (match && match[1]) return { baseName: match[1], extension: match[2] };
+    return { baseName: trimmed, extension: '.md' };
+  }
+  const match = trimmed.match(/^(.*?)(\.(?:pdf|md|markdown))$/i);
+  if (match && match[1]) return { baseName: match[1], extension: match[2] };
+  return { baseName: trimmed, extension: '' };
+}
+
+export function defaultDuplicateName(name: string, mediaType?: LibraryItem['mediaType']): string {
+  const { baseName, extension } = splitMaterialName(name, mediaType);
+  const base = baseName.trim() || 'material';
+  const maxPrefixAndBase = Math.max(1, 255 - extension.length);
+  return `Cópia de ${base}`.slice(0, maxPrefixAndBase) + extension;
 }
 
 export function listVersionChunks(
@@ -455,6 +520,39 @@ export function handleViewerDownloadError(
     return;
   }
   callbacks.setError(errorText(err));
+}
+
+export async function handleOrgActionError(
+  err: unknown,
+  options: {
+    isTargetOperation: boolean;
+    revalidateSource: () => Promise<void>;
+    onExpire: () => void;
+    onInvalidateAll: (message: string) => void;
+    onModalRecoverableError: (message: string) => void;
+  },
+): Promise<void> {
+  if (err instanceof ApiError && err.status === 401) {
+    options.onExpire();
+    return;
+  }
+  if (err instanceof ApiError && [403, 404, 503].includes(err.status)) {
+    const message = errorText(err);
+    options.onInvalidateAll(message);
+    if (options.isTargetOperation) {
+      try {
+        await options.revalidateSource();
+      } catch (revalErr) {
+        if (revalErr instanceof ApiError && revalErr.status === 401) {
+          options.onExpire();
+          return;
+        }
+        options.onInvalidateAll(errorText(revalErr));
+      }
+    }
+    return;
+  }
+  options.onModalRecoverableError(errorText(err));
 }
 
 function collapseNormalizedWithMap(text: string): {
