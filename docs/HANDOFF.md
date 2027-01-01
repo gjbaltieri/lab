@@ -624,3 +624,8 @@ Implementação da **T-007.2 — Organização de materiais (menu `⋮`, renomea
   - `tests/e2e/materials.py`: **passou** (incluindo `T-007.2 OK: rename, duplicate com isolamento pós-exclusão, move e originalName`).
   - `node tests/e2e/browser.mjs`: **passou** (`CT-16 T-007 OK`, incluindo menu `⋮` em largura `375px`, `Renomear` com payload HTML inerte, `Duplicar` com criação inline de coleção, `Mover` e `Excluir`).
 
+## 01/01/2027 — T-007.2 — Revisão independente do Codex
+
+**Pedir ajustes em `cd1f184`.** O [parecer independente](reviews/T-007.2-independent-review.md) registra quatro bloqueantes. O Chrome manteve conteúdo privado após 404 ao renomear. A duplicação copiou o histórico e os arquivos, inclusive uma versão anterior quando a atual falhou. Reenvios simultâneos criaram duas cópias e a movimentação aceitou hashes repetidos. A biblioteca adicionou metadado incompatível com o esquema fechado v1.
+
+Passaram os E2E HTTP e Chrome e os [cinco jobs da CI](https://github.com/gjbaltieri/lab/actions/runs/53057579100). Algumas asserções exigem comportamentos contrários às decisões aprovadas. O parecer inclui as reproduções, os ajustes de interface, extensão e documentação e os critérios de reconferência. Manter T-007.2 em IN_REVIEW até correções do Antigravity e nova revisão. Sem merge ou início da T-008.
