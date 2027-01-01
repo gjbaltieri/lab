@@ -680,3 +680,25 @@ Correções pontuais para os bloqueantes de privacidade (`B1/B3`) e integridade 
   - `node tests/e2e/browser.mjs`: **passou** (`CT-16 T-007 OK`, incluindo botão desabilitado sem destino, comparação de bytes do download e ausência de `originalName` em `/library` e `/materials`).
 
 Solicitada nova reconferência independente do OpenAI Codex após a publicação deste commit e confirmação da CI verde.
+
+## 01/01/2027 — T-007.2 — Gemini / Antigravity — correção pontual do bloqueante residual A → B → C (`a6d313f`)
+
+Correção estritamente pontual na branch `gemini/t-007-2-organization` partindo de `a6d313f` (que havia passado 5/5 na [CI 53161530395](https://github.com/gjbaltieri/lab/actions/runs/53161530395)), preservando os identificadores originais de trechos e referências no cenário **A (legado) → B (upload do mesmo conteúdo) → C (duplicação A → C)** (`T-007.2` permanece `IN_REVIEW`, sem merge em `main` e sem iniciar `T-008`).
+
+### Subagentes acionados
+- **Backend Engineer (`gaplab-back-abc` · `bec17f0e-ac4d-482c-a7b5-70606f8357f3`):** `services/knowledge/src/api/materials.py`, `src/worker/jobs.py`, `tests/test_knowledge.py` e `tests/test_organization.py`.
+- **QA Engineer (`gaplab-qa-abc` · `8d1db704-92bb-4db9-9024-ed03e0cd2774`):** regressão E2E `A → B → C` em PostgreSQL real em `tests/e2e/materials.py`.
+
+### Correção implementada
+- **`services/knowledge/src/api/materials.py`:** removida a exclusão `DELETE FROM chunks WHERE version_id=%s AND content_id IS NULL` no ramo `content_id != new_cid` de `Materials.duplicate()`. Os trechos legados originais de A permanecem intactos com seus `chunks.id` originais enquanto `material_versions.content_id` é vinculado e a cópia C aponta exclusivamente para `content_id`. `search()`, `version_chunks()`, `chunk_context()` e `version_file()` selecionam o conjunto ativo próprio (`version_id`) quando a versão ainda possui trechos próprios (evitando hits duplicados e preservando `chunkId` originais) e `content_id` nos demais casos; `chunk()`, `chunk_context()` target e `validate_source()` aceitam ambos.
+- **`services/knowledge/src/worker/jobs.py`:** `_reconcile_legacy_version()` e `reconcile()` (`legacy_rows` e exclusão `DELETING -> DELETED`) respeitam o conjunto ativo sem gerar `CHUNK_COUNT_MISMATCH`, expurgando `material_contents`/`chunks` compartilhados e arquivo físico somente após remoção do último vínculo; `sweep_files()` exige `mc_storage_key IS NOT NULL` (ou `demo-v1`) antes de remover arquivo `READY` redundante.
+
+### Evidências reais executadas após a última edição
+- `git diff --check e42c927`: exit `0`.
+- `contracts/Test-Contracts.ps1`: exit `0` (**31** operações HTTP).
+- `node --test services/study/tests/study.test.ts`: exit `0` (**8/8**).
+- `npm --prefix apps/web test`, `typecheck` e `build`: exit `0` (**28/28**).
+- `python -B -m unittest discover -s tests -p "test_*.py" -v` (imagem `gaplab-t007-2-abc-knowledge-api`): **73/73 OK** com `DATABASE_URL` em PostgreSQL 16 real (`0` falhas, `0` skips) e `70/70 OK` (`3` skips de PG) sem `DATABASE_URL`.
+- **Compose isolado (`gaplab-t007-2-abc`, porta `18167`, limpo com `down -v`):** `tests/e2e/recovery.py`, `tests/e2e/materials.py` (incluindo `T-007.2 OK: cenário A (legado) -> B (upload) -> C (duplicate) validado`) e `node tests/e2e/browser.mjs` (`CT-16 T-007 OK`) passaram integralmente.
+
+Solicitada ao OpenAI Codex uma última reconferência focada exclusivamente nessa falha após a confirmação da CI verde.

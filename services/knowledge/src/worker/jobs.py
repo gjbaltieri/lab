@@ -240,8 +240,16 @@ def _reconcile_legacy_version(
                 return
             cur_content_id = ver[1] if len(ver) > 1 else content_id
             existing = conn.execute(
-                "SELECT id, page_or_section, content, chunk_index FROM chunks WHERE content_id=%s OR version_id=%s FOR UPDATE",
-                (cur_content_id, vid),
+                """
+                SELECT id, page_or_section, content, chunk_index
+                FROM chunks
+                WHERE (
+                    (EXISTS (SELECT 1 FROM chunks cl WHERE cl.version_id=%s) AND version_id=%s)
+                    OR (NOT EXISTS (SELECT 1 FROM chunks cl WHERE cl.version_id=%s) AND content_id=%s)
+                )
+                FOR UPDATE
+                """,
+                (vid, vid, vid, cur_content_id),
             ).fetchall()
         if not existing or all(row[3] is not None for row in existing):
             return
@@ -323,12 +331,22 @@ def reconcile(conn, storage: Path):
         if deleting:
             mid, owner_id, vid = deleting
             conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (str(owner_id),))
-            versions = conn.execute(
-                "SELECT id, content_id FROM material_versions WHERE material_id=%s",
-                (mid,),
-            ).fetchall()
+            versions = conn.execute("""
+                SELECT v.id, v.content_id, mc.storage_key
+                FROM material_versions v
+                LEFT JOIN material_contents mc ON mc.id = v.content_id
+                WHERE v.material_id=%s
+            """, (mid,)).fetchall()
             content_ids = {row[1] for row in versions if row[1] is not None}
             legacy_version_ids = [row[0] for row in versions if row[1] is None]
+            redundant_version_ids = [
+                row[0]
+                for row in versions
+                if len(row) >= 3
+                and row[1] is not None
+                and row[2] is not None
+                and row[2] != str(row[0])
+            ]
 
             # Remove apenas os vínculos lógicos da origem e revoga o acesso imediatamente.
             conn.execute("DELETE FROM material_versions WHERE material_id=%s", (mid,))
@@ -339,14 +357,6 @@ def reconcile(conn, storage: Path):
                 WHERE owner_id=%s AND (source_material_id=%s OR target_material_id=%s)
             """, (owner_id, mid, mid))
             enqueue(conn, "DocumentDeleted.v1", str(mid), str(vid), str(uuid4()))
-
-            for legacy_vid in legacy_version_ids:
-                still_used = conn.execute(
-                    "SELECT 1 FROM material_contents WHERE storage_key=%s LIMIT 1",
-                    (str(legacy_vid),),
-                ).fetchone()
-                if not still_used:
-                    files_to_unlink.append(storage / str(legacy_vid))
 
             for cid in content_ids:
                 still_referenced = conn.execute(
@@ -359,7 +369,19 @@ def reconcile(conn, storage: Path):
                         (cid,),
                     ).fetchone()
                     if mc and mc[0]:
-                        files_to_unlink.append(storage / mc[0])
+                        path = storage / mc[0]
+                        if path not in files_to_unlink:
+                            files_to_unlink.append(path)
+
+            for legacy_vid in [*legacy_version_ids, *redundant_version_ids]:
+                still_used = conn.execute(
+                    "SELECT 1 FROM material_contents WHERE storage_key=%s LIMIT 1",
+                    (str(legacy_vid),),
+                ).fetchone()
+                if not still_used:
+                    path = storage / str(legacy_vid)
+                    if path not in files_to_unlink:
+                        files_to_unlink.append(path)
     for path in files_to_unlink:
         path.unlink(missing_ok=True)
 
@@ -373,7 +395,10 @@ def reconcile(conn, storage: Path):
           AND (v.reconcile_retry_at IS NULL OR v.reconcile_retry_at <= NOW())
           AND EXISTS (
               SELECT 1 FROM chunks c
-              WHERE (c.version_id = v.id OR (v.content_id IS NOT NULL AND c.content_id = v.content_id))
+              WHERE (
+                  (EXISTS (SELECT 1 FROM chunks cl WHERE cl.version_id = v.id) AND c.version_id = v.id)
+                  OR (NOT EXISTS (SELECT 1 FROM chunks cl WHERE cl.version_id = v.id) AND v.content_id IS NOT NULL AND c.content_id = v.content_id)
+              )
                 AND c.chunk_index IS NULL
           )
         ORDER BY v.reconcile_attempts ASC, v.created_at ASC
@@ -450,7 +475,7 @@ def sweep_files(conn, storage: Path):
                 row = conn.execute(
                     """
                     WITH locked_v AS (
-                        SELECT v.id, v.status, v.content_id
+                        SELECT v.id, v.status, v.content_id, v.content_hash
                         FROM material_versions v
                         WHERE v.id = %s
                         FOR UPDATE
@@ -462,24 +487,28 @@ def sweep_files(conn, storage: Path):
                         EXISTS (SELECT 1 FROM material_contents mc WHERE mc.storage_key = %s) AS in_contents,
                         (lv.content_id IS NOT NULL AND EXISTS (
                             SELECT 1 FROM material_contents mc WHERE mc.id = lv.content_id
-                        )) AS mc_exists
+                        )) AS mc_exists,
+                        lv.content_hash
                     FROM (SELECT 1) AS _probe
                     LEFT JOIN locked_v lv ON TRUE
                     """,
                     (key, key),
                 ).fetchone()
                 if row is None:
-                    v_status, v_content_id, mc_storage_key, in_contents, mc_exists = (
-                        None, None, None, False, False
+                    v_status, v_content_id, mc_storage_key, in_contents, mc_exists, v_content_hash = (
+                        None, None, None, False, False, None
                     )
                 elif len(row) == 1:
                     if row[0]:
                         continue
-                    v_status, v_content_id, mc_storage_key, in_contents, mc_exists = (
-                        None, None, None, False, False
+                    v_status, v_content_id, mc_storage_key, in_contents, mc_exists, v_content_hash = (
+                        None, None, None, False, False, None
                     )
-                else:
+                elif len(row) == 5:
                     v_status, v_content_id, mc_storage_key, in_contents, mc_exists = row
+                    v_content_hash = None
+                else:
+                    v_status, v_content_id, mc_storage_key, in_contents, mc_exists, v_content_hash = row
                 if in_contents:
                     continue
                 if (
@@ -488,6 +517,7 @@ def sweep_files(conn, storage: Path):
                         v_status == "READY"
                         and v_content_id is not None
                         and mc_exists
+                        and (mc_storage_key is not None or v_content_hash == "demo-v1")
                         and mc_storage_key != key
                     )
                     or (v_status is None and path.stat().st_mtime < cutoff)

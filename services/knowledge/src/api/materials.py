@@ -264,7 +264,10 @@ class Materials:
             rows = conn.execute("""
                 SELECT v.material_id, v.id, v.media_type, c.id AS chunk_id, c.page_or_section, c.content
                 FROM materials m JOIN material_versions v ON v.material_id=m.id AND v.id=m.current_version_id
-                JOIN chunks c ON (c.content_id=v.content_id OR (c.content_id IS NULL AND c.version_id=v.id))
+                JOIN chunks c ON (
+                    (EXISTS (SELECT 1 FROM chunks cl WHERE cl.version_id=v.id) AND c.version_id=v.id)
+                    OR (NOT EXISTS (SELECT 1 FROM chunks cl WHERE cl.version_id=v.id) AND c.content_id=v.content_id)
+                )
                 CROSS JOIN plainto_tsquery('portuguese',%s) q
                 WHERE m.collection_id=%s AND m.owner_id=%s AND m.status='READY' AND v.status='READY'
                     AND c.fts @@ q
@@ -307,20 +310,19 @@ class Materials:
                     raise Missing
                 return row["name"], row["media_type"], data if read_content else b""
             if row["media_type"] == "text/markdown" and row["content_hash"] == "demo-v1":
-                if row.get("content_id") is not None:
+                chunks = conn.execute("""
+                    SELECT page_or_section, content
+                    FROM chunks
+                    WHERE version_id=%s
+                    ORDER BY chunk_index ASC NULLS LAST, page_or_section ASC
+                """, (version_id,)).fetchall()
+                if not chunks and row.get("content_id") is not None:
                     chunks = conn.execute("""
                         SELECT page_or_section, content
                         FROM chunks
                         WHERE content_id=%s
                         ORDER BY chunk_index ASC NULLS LAST, page_or_section ASC
                     """, (row["content_id"],)).fetchall()
-                else:
-                    chunks = conn.execute("""
-                        SELECT page_or_section, content
-                        FROM chunks
-                        WHERE version_id=%s
-                        ORDER BY chunk_index ASC NULLS LAST, page_or_section ASC
-                    """, (version_id,)).fetchall()
                 if not chunks:
                     raise Missing
                 if not read_content:
@@ -333,9 +335,13 @@ class Materials:
         with self.connect() as conn:
             ver = conn.execute("""
                 SELECT v.id, v.material_id, v.status, v.media_type, v.content_id,
+                       EXISTS (SELECT 1 FROM chunks cl WHERE cl.version_id=v.id) AS has_own_chunks,
                        EXISTS (
                            SELECT 1 FROM chunks c
-                           WHERE (c.content_id=v.content_id OR (c.content_id IS NULL AND c.version_id=v.id))
+                           WHERE (
+                               (EXISTS (SELECT 1 FROM chunks cl WHERE cl.version_id=v.id) AND c.version_id=v.id)
+                               OR (NOT EXISTS (SELECT 1 FROM chunks cl WHERE cl.version_id=v.id) AND c.content_id=v.content_id)
+                           )
                              AND c.chunk_index IS NULL
                        ) AS has_unindexed
                 FROM materials m JOIN material_versions v ON v.material_id=m.id
@@ -346,7 +352,7 @@ class Materials:
                 raise Missing
             if ver["status"] != "READY" or ver["has_unindexed"]:
                 raise NotReady
-            if ver.get("content_id") is not None:
+            if not ver.get("has_own_chunks") and ver.get("content_id") is not None:
                 total = conn.execute(
                     "SELECT COUNT(*) AS total FROM chunks WHERE content_id=%s",
                     (ver["content_id"],),
@@ -387,12 +393,16 @@ class Materials:
         with self.connect() as conn:
             row = conn.execute("""
                 SELECT v.id, v.material_id, v.status, v.media_type, v.content_id,
+                       EXISTS (SELECT 1 FROM chunks cl WHERE cl.version_id=v.id) AS has_own_chunks,
                        EXISTS (
                            SELECT 1 FROM chunks c2
-                           WHERE (c2.content_id=v.content_id OR (c2.content_id IS NULL AND c2.version_id=v.id))
+                           WHERE (
+                               (EXISTS (SELECT 1 FROM chunks cl WHERE cl.version_id=v.id) AND c2.version_id=v.id)
+                               OR (NOT EXISTS (SELECT 1 FROM chunks cl WHERE cl.version_id=v.id) AND c2.content_id=v.content_id)
+                           )
                              AND c2.chunk_index IS NULL
                        ) AS has_unindexed,
-                       c.id AS chunk_id, c.chunk_index, c.page_or_section, c.content
+                       c.id AS chunk_id, c.version_id AS chunk_version_id, c.chunk_index, c.page_or_section, c.content
                 FROM materials m
                 JOIN material_versions v ON v.material_id=m.id
                 LEFT JOIN chunks c ON c.id=%s AND (c.content_id=v.content_id OR (c.content_id IS NULL AND c.version_id=v.id))
@@ -407,7 +417,7 @@ class Materials:
                 raise Missing
             target_idx = row["chunk_index"]
             target_hit = hit(row)
-            if row.get("content_id") is not None:
+            if row.get("chunk_version_id") is None and not row.get("has_own_chunks") and row.get("content_id") is not None:
                 neighbors = conn.execute("""
                     SELECT %s::uuid AS material_id, %s::uuid AS id, %s::text AS media_type,
                            id AS chunk_id, chunk_index, page_or_section, content
@@ -905,15 +915,10 @@ class Materials:
                         UPDATE chunks SET content_id=%s, version_id=NULL
                         WHERE version_id=%s AND content_id IS NULL
                     """, (content_id, src_ver_id))
-                else:
-                    if mc_row.get("storage_key") is None and storage_key is not None:
-                        conn.execute(
-                            "UPDATE material_contents SET storage_key=%s WHERE id=%s",
-                            (storage_key, content_id),
-                        )
+                elif mc_row.get("storage_key") is None and storage_key is not None:
                     conn.execute(
-                        "DELETE FROM chunks WHERE version_id=%s AND content_id IS NULL",
-                        (src_ver_id,),
+                        "UPDATE material_contents SET storage_key=%s WHERE id=%s",
+                        (storage_key, content_id),
                     )
                 conn.execute("UPDATE material_versions SET content_id=%s WHERE id=%s", (content_id, src_ver_id))
 

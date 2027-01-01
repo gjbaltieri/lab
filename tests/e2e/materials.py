@@ -1028,6 +1028,189 @@ finally:
 
 print("T-007.2 OK: B1/B3 privacidade, B2/B3 barreira + reparo, cotas 10/50 e migração incremental 005->006 validados")
 
+# T-007.2: Cenário A (legado) -> B (upload mesmo conteúdo) -> C (duplicate A->C)
+abc_user = client()
+abc_col_a_id = _create_collection(abc_user, "ABC Legado A")
+abc_col_b_id = _create_collection(abc_user, "ABC Upload B")
+abc_col_c_id = _create_collection(abc_user, "ABC Duplicate C")
+abc_col_a = f"{ROOT}{abc_col_a_id}"
+abc_col_b = f"{ROOT}{abc_col_b_id}"
+abc_col_c = f"{ROOT}{abc_col_c_id}"
+
+abc_seed = upload_to(abc_col_a, "seed-abc.md", b"# Seed\nDescoberta de owner ABC.", http_client=abc_user)
+with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as db:
+    abc_owner_id = db.execute("SELECT owner_id FROM materials WHERE id=%s", (abc_seed["materialId"],)).fetchone()[0]
+assert abc_user.delete(f"{abc_col_a}/materials/{abc_seed['materialId']}").status_code == 202
+with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as db:
+    _wait_deleted(db, abc_seed["materialId"], "ABC seed owner")
+
+abc_suffix = "".join(chr(97 + (b % 26)) for b in uuid4().bytes[:8])
+abc_token = f"singularcadeia{abc_suffix}"
+abc_bytes = f"# Cadeia ABC\n\nConteudo {abc_token} para validar legado A, upload B e duplicacao C.".encode("utf-8")
+abc_hash = hashlib.sha256(abc_bytes).hexdigest()
+abc_extracted = extract(abc_bytes, "MARKDOWN")
+assert len(abc_extracted["chunks"]) == 1
+
+mat_a_id = uuid4()
+ver_a_id = uuid4()
+chunk_a_id = uuid4()
+(storage_dir / str(ver_a_id)).write_bytes(abc_bytes)
+
+with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as db:
+    with db.transaction():
+        db.execute(
+            """
+            INSERT INTO materials(id, collection_id, owner_id, status, name, original_name, current_version_id)
+            VALUES (%s, %s, %s, 'READY', 'legado-abc.md', 'legado-abc.md', %s)
+            """,
+            (mat_a_id, UUID(abc_col_a_id), abc_owner_id, ver_a_id),
+        )
+        db.execute(
+            """
+            INSERT INTO material_versions(
+                id, material_id, content_id, content_hash, status, media_type,
+                version_number, word_count, chunk_count, top_terms
+            )
+            VALUES (%s, %s, NULL, %s, 'READY', 'text/markdown', 1, %s, %s, %s)
+            """,
+            (
+                ver_a_id,
+                mat_a_id,
+                abc_hash,
+                abc_extracted["wordCount"],
+                abc_extracted["chunkCount"],
+                abc_extracted["topTerms"],
+            ),
+        )
+        loc_a, text_a = abc_extracted["chunks"][0]
+        db.execute(
+            """
+            INSERT INTO chunks(id, version_id, content_id, chunk_index, page_or_section, content)
+            VALUES (%s, %s, NULL, 0, %s, %s)
+            """,
+            (chunk_a_id, ver_a_id, str(next(iter(loc_a.values()))), text_a),
+        )
+
+chunk_a_path = f"{abc_col_a}/materials/{mat_a_id}/versions/{ver_a_id}/chunks/{chunk_a_id}"
+chunk_a_before = abc_user.get(chunk_a_path)
+assert chunk_a_before.status_code == 200, (chunk_a_before.status_code, _sanitize_error_body(chunk_a_before))
+assert chunk_a_before.json()["source"]["chunkId"] == str(chunk_a_id)
+
+hits_a_before = abc_user.post(f"{abc_col_a}/search", json={"query": abc_token, "mode": "LEXICAL"})
+assert hits_a_before.status_code == 200, (hits_a_before.status_code, _sanitize_error_body(hits_a_before))
+results_a_before = hits_a_before.json()["results"]
+assert len(results_a_before) == 1 and results_a_before[0]["source"]["chunkId"] == str(chunk_a_id)
+
+# 2) Enviar o mesmo conteúdo para a coleção B via POST /materials + poll_version
+mat_b = upload_to(abc_col_b, "legado-abc.md", abc_bytes, http_client=abc_user)
+assert mat_b["materialId"] != str(mat_a_id)
+with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as db:
+    mc_b_rows = db.execute(
+        "SELECT id, storage_key FROM material_contents WHERE owner_id=%s AND content_hash=%s AND media_type=%s",
+        (abc_owner_id, abc_hash, MD),
+    ).fetchall()
+    assert len(mc_b_rows) == 1, mc_b_rows
+
+# 3) Duplicar o material legado de A -> C
+dup_ac_res = abc_user.post(
+    f"{abc_col_a}/materials/{mat_a_id}/duplicate",
+    json={"targetCollectionId": abc_col_c_id, "name": "legado-abc-c.md"},
+)
+assert dup_ac_res.status_code == 201, (dup_ac_res.status_code, _sanitize_error_body(dup_ac_res))
+mat_c = dup_ac_res.json()
+
+# 4) Comprovar preservação de chunk_A, validateSource 204, busca sem duplicação nas 3 coleções e compartilhamento físico
+chunk_a_after = abc_user.get(chunk_a_path)
+assert chunk_a_after.status_code == 200, (chunk_a_after.status_code, _sanitize_error_body(chunk_a_after))
+assert chunk_a_after.json()["source"] == {
+    "materialId": str(mat_a_id),
+    "versionId": str(ver_a_id),
+    "chunkId": str(chunk_a_id),
+}
+validate_a_url = f"http://localhost:8000/knowledge/v1/internal/collections/{abc_col_a_id}/sources/validate"
+validate_a_res = httpx.post(validate_a_url, json=chunk_a_after.json()["source"], headers=service)
+assert validate_a_res.status_code == 204, validate_a_res.status_code
+
+hits_a_res = abc_user.post(f"{abc_col_a}/search", json={"query": abc_token, "mode": "LEXICAL"})
+assert hits_a_res.status_code == 200, (hits_a_res.status_code, _sanitize_error_body(hits_a_res))
+hits_a = hits_a_res.json()["results"]
+assert len(hits_a) == len(abc_extracted["chunks"]) == 1, hits_a
+assert hits_a[0]["source"] == {
+    "materialId": str(mat_a_id),
+    "versionId": str(ver_a_id),
+    "chunkId": str(chunk_a_id),
+}
+
+hits_b_res = abc_user.post(f"{abc_col_b}/search", json={"query": abc_token, "mode": "LEXICAL"})
+assert hits_b_res.status_code == 200, (hits_b_res.status_code, _sanitize_error_body(hits_b_res))
+hits_b = hits_b_res.json()["results"]
+assert len(hits_b) == 1 and hits_b[0]["source"]["materialId"] == mat_b["materialId"], hits_b
+
+hits_c_res = abc_user.post(f"{abc_col_c}/search", json={"query": abc_token, "mode": "LEXICAL"})
+assert hits_c_res.status_code == 200, (hits_c_res.status_code, _sanitize_error_body(hits_c_res))
+hits_c = hits_c_res.json()["results"]
+assert len(hits_c) == 1 and hits_c[0]["source"]["materialId"] == mat_c["materialId"], hits_c
+
+chunk_c_id = hits_c[0]["source"]["chunkId"]
+chunk_c_path = f"{abc_col_c}/materials/{mat_c['materialId']}/versions/{mat_c['versionId']}/chunks/{chunk_c_id}"
+chunk_c_res = abc_user.get(chunk_c_path)
+assert chunk_c_res.status_code == 200, (chunk_c_res.status_code, _sanitize_error_body(chunk_c_res))
+assert chunk_c_res.json()["source"]["chunkId"] == chunk_c_id
+
+assert not (storage_dir / mat_c["versionId"]).exists()
+with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as db:
+    mc_rows = db.execute(
+        "SELECT id, storage_key FROM material_contents WHERE owner_id=%s AND content_hash=%s AND media_type=%s",
+        (abc_owner_id, abc_hash, MD),
+    ).fetchall()
+    assert len(mc_rows) == 1, mc_rows
+    abc_content_id, abc_storage_key = mc_rows[0]
+    assert abc_storage_key and (storage_dir / abc_storage_key).is_file()
+    assert db.execute("SELECT count(*) FROM chunks WHERE version_id=%s", (UUID(mat_c["versionId"]),)).fetchone()[0] == 0
+    assert db.execute("SELECT content_id FROM material_versions WHERE id=%s", (UUID(mat_c["versionId"]),)).fetchone() == (abc_content_id,)
+    assert db.execute("SELECT content_id FROM material_versions WHERE id=%s", (UUID(mat_b["versionId"]),)).fetchone() == (abc_content_id,)
+
+# Exclusão de A: B e C mantêm busca, download 200 e arquivo físico preservado
+assert abc_user.delete(f"{abc_col_a}/materials/{mat_a_id}").status_code == 202
+with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as db:
+    _wait_deleted(db, mat_a_id, "ABC A")
+    assert db.execute("SELECT 1 FROM material_contents WHERE id=%s", (abc_content_id,)).fetchone()
+assert (storage_dir / abc_storage_key).is_file()
+assert abc_user.post(f"{abc_col_b}/search", json={"query": abc_token, "mode": "LEXICAL"}).json()["results"]
+assert abc_user.post(f"{abc_col_c}/search", json={"query": abc_token, "mode": "LEXICAL"}).json()["results"]
+dl_b_after_a = abc_user.get(f"{abc_col_b}/materials/{mat_b['materialId']}/versions/{mat_b['versionId']}/file")
+assert dl_b_after_a.status_code == 200 and dl_b_after_a.content == abc_bytes
+dl_c_after_a = abc_user.get(f"{abc_col_c}/materials/{mat_c['materialId']}/versions/{mat_c['versionId']}/file")
+assert dl_c_after_a.status_code == 200 and dl_c_after_a.content == abc_bytes
+
+# Exclusão de B: C mantém busca, chunk 200, download 200 e arquivo físico preservado
+assert abc_user.delete(f"{abc_col_b}/materials/{mat_b['materialId']}").status_code == 202
+with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as db:
+    _wait_deleted(db, mat_b["materialId"], "ABC B")
+    assert db.execute("SELECT 1 FROM material_contents WHERE id=%s", (abc_content_id,)).fetchone()
+assert (storage_dir / abc_storage_key).is_file()
+hits_c_after_b = abc_user.post(f"{abc_col_c}/search", json={"query": abc_token, "mode": "LEXICAL"})
+assert hits_c_after_b.status_code == 200 and len(hits_c_after_b.json()["results"]) == 1
+chunk_c_after_b = abc_user.get(chunk_c_path)
+assert chunk_c_after_b.status_code == 200 and chunk_c_after_b.json()["source"]["chunkId"] == chunk_c_id
+dl_c_after_b = abc_user.get(f"{abc_col_c}/materials/{mat_c['materialId']}/versions/{mat_c['versionId']}/file")
+assert dl_c_after_b.status_code == 200 and dl_c_after_b.content == abc_bytes
+
+# Exclusão de C (último vínculo): material_contents, chunks e arquivo físico expurgados completamente
+assert abc_user.delete(f"{abc_col_c}/materials/{mat_c['materialId']}").status_code == 202
+with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as db:
+    _wait_deleted(db, mat_c["materialId"], "ABC C")
+    assert not db.execute("SELECT 1 FROM material_contents WHERE id=%s", (abc_content_id,)).fetchone()
+    assert db.execute("SELECT count(*) FROM chunks WHERE content_id=%s", (abc_content_id,)).fetchone()[0] == 0
+    assert db.execute(
+        "SELECT count(*) FROM chunks WHERE version_id IN (%s, %s, %s)",
+        (ver_a_id, UUID(mat_b["versionId"]), UUID(mat_c["versionId"])),
+    ).fetchone()[0] == 0
+assert not (storage_dir / abc_storage_key).exists()
+assert not (storage_dir / mat_c["versionId"]).exists()
+assert abc_user.delete(STUDY + "/session").status_code == 204
+print("T-007.2 OK: cenário A (legado) -> B (upload) -> C (duplicate) validado")
+
 assert user.delete(STUDY + "/session").status_code == 204
 assert user.get(materials).status_code == 401
 print("CT-02/06 OK: PDF misto, vazio, corrompido, referência por página e fallback lexical")

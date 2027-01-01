@@ -1,5 +1,6 @@
 import copy
 import hashlib
+import os
 import tempfile
 import threading
 import unittest
@@ -14,8 +15,8 @@ import psycopg
 
 from src.api.app import create_knowledge_app
 from src.api.materials import Materials, _resolve_copy_name, library_item
-from src.db import InMemoryKnowledgeStore
-from src.worker.jobs import complete, reconcile, sweep_files
+from src.db import InMemoryKnowledgeStore, PgKnowledgeStore
+from src.worker.jobs import complete, process, reconcile, sweep_files
 
 
 MATERIAL_V1_ALLOWED_KEYS = {
@@ -223,9 +224,10 @@ class _FakeConn:
                     mc.get("storage_key") if mc else None,
                     in_contents,
                     mc is not None,
+                    v.get("content_hash"),
                 )
             else:
-                res.fetchone.return_value = (None, None, None, in_contents, False)
+                res.fetchone.return_value = (None, None, None, in_contents, False, None)
             return res
 
         if "SELECT id, owner_id, current_version_id FROM materials WHERE status='DELETING'" in norm:
@@ -240,9 +242,14 @@ class _FakeConn:
             res.fetchone.return_value = found
             return res
 
-        if "SELECT id, content_id FROM material_versions WHERE material_id=%s" in norm:
+        if "SELECT v.id, v.content_id, mc.storage_key FROM material_versions v" in norm:
             mid = params[0]
-            rows = [(v["id"], v.get("content_id")) for v in self.state["versions"].values() if v["material_id"] == mid]
+            rows = []
+            for v in self.state["versions"].values():
+                if v["material_id"] == mid:
+                    cid = v.get("content_id")
+                    mc = self.state["contents"].get(cid) if cid else None
+                    rows.append((v["id"], cid, mc.get("storage_key") if mc else None))
             res.fetchall.return_value = rows
             return res
 
@@ -287,11 +294,11 @@ class _FakeConn:
                 if not m or m["status"] in ("DELETING", "DELETED") or v["status"] != "READY":
                     continue
                 cid = v.get("content_id")
-                has_null = any(
-                    c.get("chunk_index") is None
-                    and (c.get("version_id") == v["id"] or (cid is not None and c.get("content_id") == cid))
-                    for c in self.state["chunks"]
-                )
+                own_chunks = [c for c in self.state["chunks"] if c.get("version_id") == v["id"]]
+                active_chunks = own_chunks if own_chunks else [
+                    c for c in self.state["chunks"] if cid is not None and c.get("content_id") == cid
+                ]
+                has_null = any(c.get("chunk_index") is None for c in active_chunks)
                 if has_null:
                     mc = self.state["contents"].get(cid) if cid else None
                     rows.append((v["id"], v["media_type"], v["content_hash"], cid, mc["storage_key"] if mc and mc.get("storage_key") else str(v["id"])))
@@ -304,12 +311,15 @@ class _FakeConn:
             res.fetchone.return_value = (v["status"], v.get("content_id")) if v else None
             return res
 
-        if "SELECT id, page_or_section, content, chunk_index FROM chunks WHERE content_id=%s OR version_id=%s FOR UPDATE" in norm:
-            cid, vid = params
+        if "SELECT id, page_or_section, content, chunk_index FROM chunks WHERE (" in norm and "FOR UPDATE" in norm:
+            vid, _vid2, _vid3, cid = params
+            own_chunks = [c for c in self.state["chunks"] if c.get("version_id") == vid]
+            selected = own_chunks if own_chunks else [
+                c for c in self.state["chunks"] if c.get("content_id") == cid
+            ]
             rows = [
                 (c["id"], c["page_or_section"], c["content"], c.get("chunk_index"))
-                for c in self.state["chunks"]
-                if c.get("content_id") == cid or c.get("version_id") == vid
+                for c in selected
             ]
             res.fetchall.return_value = rows
             return res
@@ -700,18 +710,113 @@ class _FakeConn:
                 v = self.state["versions"].get(m["current_version_id"])
                 if not v or v["status"] != "READY":
                     continue
-                for c in self.state["chunks"]:
-                    if c.get("content_id") == v.get("content_id") or (c.get("content_id") is None and c.get("version_id") == v["id"]):
-                        if query_text.lower() in c["content"].lower():
-                            rows.append({
-                                "material_id": m["id"],
-                                "id": v["id"],
-                                "media_type": v["media_type"],
-                                "chunk_id": c["id"],
-                                "page_or_section": c["page_or_section"],
-                                "content": c["content"],
-                            })
+                own_chunks = [c for c in self.state["chunks"] if c.get("version_id") == v["id"]]
+                active_chunks = own_chunks if own_chunks else [
+                    c for c in self.state["chunks"]
+                    if v.get("content_id") is not None and c.get("content_id") == v.get("content_id")
+                ]
+                for c in active_chunks:
+                    if query_text.lower() in c["content"].lower():
+                        rows.append({
+                            "material_id": m["id"],
+                            "id": v["id"],
+                            "media_type": v["media_type"],
+                            "chunk_id": c["id"],
+                            "page_or_section": c["page_or_section"],
+                            "content": c["content"],
+                        })
             res.__iter__ = lambda _s: iter(rows[:20])
+            return res
+
+        if "SELECT v.material_id, v.id, v.status, v.media_type, c.id AS chunk_id, c.page_or_section, c.content FROM materials m" in norm:
+            chunk_id, cid, oid, mid, vid = params
+            m = self.state["materials"].get(mid)
+            v = self.state["versions"].get(vid)
+            if not m or not v or v["material_id"] != mid or m["collection_id"] != cid or m["owner_id"] != oid or m["status"] in ("DELETING", "DELETED") or v["status"] in ("DELETING", "DELETED"):
+                res.fetchone.return_value = None
+                return res
+            matched = next(
+                (
+                    c for c in self.state["chunks"]
+                    if c["id"] == chunk_id and (
+                        (v.get("content_id") is not None and c.get("content_id") == v.get("content_id"))
+                        or (c.get("content_id") is None and c.get("version_id") == v["id"])
+                    )
+                ),
+                None,
+            )
+            res.fetchone.return_value = {
+                "material_id": mid,
+                "id": vid,
+                "status": v["status"],
+                "media_type": v["media_type"],
+                "chunk_id": matched["id"] if matched else None,
+                "page_or_section": matched["page_or_section"] if matched else None,
+                "content": matched["content"] if matched else None,
+            }
+            return res
+
+        if "SELECT v.id, v.material_id, v.status, v.media_type, v.content_id, EXISTS (SELECT 1 FROM chunks cl WHERE cl.version_id=v.id) AS has_own_chunks" in norm and "c.id AS chunk_id" in norm:
+            chunk_id, cid, oid, mid, vid = params
+            m = self.state["materials"].get(mid)
+            v = self.state["versions"].get(vid)
+            if not m or not v or v["material_id"] != mid or m["collection_id"] != cid or m["owner_id"] != oid or m["status"] in ("DELETING", "DELETED") or v["status"] in ("DELETING", "DELETED"):
+                res.fetchone.return_value = None
+                return res
+            own_chunks = [c for c in self.state["chunks"] if c.get("version_id") == v["id"]]
+            has_own = bool(own_chunks)
+            active_chunks = own_chunks if has_own else [
+                c for c in self.state["chunks"]
+                if v.get("content_id") is not None and c.get("content_id") == v.get("content_id")
+            ]
+            has_unindexed = any(c.get("chunk_index") is None for c in active_chunks)
+            matched = next(
+                (
+                    c for c in self.state["chunks"]
+                    if c["id"] == chunk_id and (
+                        (v.get("content_id") is not None and c.get("content_id") == v.get("content_id"))
+                        or (c.get("content_id") is None and c.get("version_id") == v["id"])
+                    )
+                ),
+                None,
+            )
+            res.fetchone.return_value = {
+                "id": v["id"],
+                "material_id": mid,
+                "status": v["status"],
+                "media_type": v["media_type"],
+                "content_id": v.get("content_id"),
+                "has_own_chunks": has_own,
+                "has_unindexed": has_unindexed,
+                "chunk_id": matched["id"] if matched else None,
+                "chunk_version_id": matched.get("version_id") if matched else None,
+                "chunk_index": matched.get("chunk_index") if matched else None,
+                "page_or_section": matched["page_or_section"] if matched else None,
+                "content": matched["content"] if matched else None,
+            }
+            return res
+
+        if "AND chunk_index BETWEEN %s AND %s AND chunk_index <> %s ORDER BY chunk_index ASC" in norm:
+            mid, vid, media_type, key_id, low, high, target_idx = params
+            field = "content_id" if "WHERE content_id=%s" in norm else "version_id"
+            rows = [
+                {
+                    "material_id": mid,
+                    "id": vid,
+                    "media_type": media_type,
+                    "chunk_id": c["id"],
+                    "chunk_index": c.get("chunk_index"),
+                    "page_or_section": c["page_or_section"],
+                    "content": c["content"],
+                }
+                for c in self.state["chunks"]
+                if c.get(field) == key_id
+                and c.get("chunk_index") is not None
+                and low <= c.get("chunk_index") <= high
+                and c.get("chunk_index") != target_idx
+            ]
+            rows.sort(key=lambda r: r["chunk_index"])
+            res.fetchall.return_value = rows
             return res
 
         if "SELECT v.id, v.material_id, v.status, v.media_type, v.content_id, EXISTS (" in norm:
@@ -721,17 +826,20 @@ class _FakeConn:
             if not m or not v or v["material_id"] != mid or m["collection_id"] != cid or m["owner_id"] != oid or m["status"] in ("DELETING", "DELETED") or v["status"] in ("DELETING", "DELETED"):
                 res.fetchone.return_value = None
                 return res
-            has_unindexed = any(
-                c.get("chunk_index") is None
-                and (c.get("content_id") == v.get("content_id") or (c.get("content_id") is None and c.get("version_id") == v["id"]))
-                for c in self.state["chunks"]
-            )
+            own_chunks = [c for c in self.state["chunks"] if c.get("version_id") == v["id"]]
+            has_own = bool(own_chunks)
+            active_chunks = own_chunks if has_own else [
+                c for c in self.state["chunks"]
+                if v.get("content_id") is not None and c.get("content_id") == v.get("content_id")
+            ]
+            has_unindexed = any(c.get("chunk_index") is None for c in active_chunks)
             res.fetchone.return_value = {
                 "id": v["id"],
                 "material_id": mid,
                 "status": v["status"],
                 "media_type": v["media_type"],
                 "content_id": v.get("content_id"),
+                "has_own_chunks": has_own,
                 "has_unindexed": has_unindexed,
             }
             return res
@@ -739,6 +847,11 @@ class _FakeConn:
         if "SELECT COUNT(*) AS total FROM chunks WHERE content_id=%s" in norm:
             cid = params[0]
             res.fetchone.return_value = {"total": sum(1 for c in self.state["chunks"] if c.get("content_id") == cid)}
+            return res
+
+        if "SELECT COUNT(*) AS total FROM chunks WHERE version_id=%s" in norm:
+            vid = params[0]
+            res.fetchone.return_value = {"total": sum(1 for c in self.state["chunks"] if c.get("version_id") == vid)}
             return res
 
         if "FROM chunks WHERE content_id=%s ORDER BY chunk_index ASC" in norm:
@@ -755,6 +868,25 @@ class _FakeConn:
                 }
                 for c in self.state["chunks"]
                 if c.get("content_id") == cid
+            ]
+            rows.sort(key=lambda r: r["_idx"])
+            res.fetchall.return_value = rows[offset : offset + limit]
+            return res
+
+        if "FROM chunks WHERE version_id=%s ORDER BY chunk_index ASC" in norm:
+            mid, vid, media_type, qvid, limit, offset = params
+            rows = [
+                {
+                    "material_id": mid,
+                    "id": vid,
+                    "media_type": media_type,
+                    "chunk_id": c["id"],
+                    "page_or_section": c["page_or_section"],
+                    "content": c["content"],
+                    "_idx": c.get("chunk_index") or 0,
+                }
+                for c in self.state["chunks"]
+                if c.get("version_id") == qvid
             ]
             rows.sort(key=lambda r: r["_idx"])
             res.fetchall.return_value = rows[offset : offset + limit]
@@ -1842,6 +1974,481 @@ class MaterialOrganizationTests(unittest.TestCase):
         self.assertTrue((self.storage / str(missing_mc_vid)).is_file())
         self.assertFalse((self.storage / str(failed_vid)).is_file())
         self.assertFalse((self.storage / str(redundant_vid)).is_file())
+
+    def test_legacy_a_upload_b_duplicate_a_to_c_preserves_a_chunk_uuids_and_lifecycle(self):
+        col_c = uuid.UUID("cccccccc-cccc-4ccc-8ccc-cccccccccccc")
+        raw = b"# Introducao\nTexto exclusivo legado\n# Conclusao\nSegundo bloco exclusivo"
+        mid_a, [ver_a] = self._seed_material(
+            collection_id=self.col_a,
+            name="LegadoA.md",
+            legacy=True,
+            chunk_index_null=True,
+            raw_content=raw,
+        )
+        chunk_a0, chunk_a1 = uuid.uuid4(), uuid.uuid4()
+        self.state["chunks"] = [
+            ch for ch in self.state["chunks"] if ch.get("version_id") != ver_a
+        ] + [
+            {"id": chunk_a0, "version_id": ver_a, "content_id": None, "page_or_section": "Introducao", "content": "# Introducao\nTexto exclusivo legado", "chunk_index": 0},
+            {"id": chunk_a1, "version_id": ver_a, "content_id": None, "page_or_section": "Conclusao", "content": "# Conclusao\nSegundo bloco exclusivo", "chunk_index": 1},
+        ]
+
+        # B criado por upload com o mesmo conteúdo (gera material_contents e trechos compartilhados)
+        mid_b, [ver_b] = self._seed_material(
+            collection_id=self.col_b,
+            name="UploadB.md",
+            legacy=False,
+            chunk_index_null=False,
+            raw_content=raw,
+        )
+        mc_id = self.state["versions"][ver_b]["content_id"]
+        chunk_b0, chunk_b1 = uuid.uuid4(), uuid.uuid4()
+        self.state["chunks"] = [
+            ch for ch in self.state["chunks"] if ch.get("content_id") != mc_id
+        ] + [
+            {"id": chunk_b0, "version_id": None, "content_id": mc_id, "page_or_section": "Introducao", "content": "# Introducao\nTexto exclusivo legado", "chunk_index": 0},
+            {"id": chunk_b1, "version_id": None, "content_id": mc_id, "page_or_section": "Conclusao", "content": "# Conclusao\nSegundo bloco exclusivo", "chunk_index": 1},
+        ]
+
+        grants = {
+            str(self.col_a): self.owner_id,
+            str(self.col_b): self.owner_id,
+            str(col_c): self.owner_id,
+        }
+        with (
+            patch("src.api.app.authorize_collection_via_study", side_effect=self._mock_authorize(grants)),
+            patch.object(Materials, "connect", self._connect_factory()),
+        ):
+            # Antes da duplicação: GET /chunks/{chunk_A0} -> 200
+            r_pre = self.client.get(
+                f"/knowledge/v1/collections/{self.col_a}/materials/{mid_a}/versions/{ver_a}/chunks/{chunk_a0}",
+                headers=self.headers,
+            )
+            self.assertEqual(r_pre.status_code, 200)
+            self.assertEqual(r_pre.json()["source"]["chunkId"], str(chunk_a0))
+
+            # C = duplicate(A -> col_c)
+            r_dup = self.client.post(
+                f"/knowledge/v1/collections/{self.col_a}/materials/{mid_a}/duplicate",
+                json={"targetCollectionId": str(col_c), "name": "CopiaC.md"},
+                headers=self.headers,
+            )
+            self.assertEqual(r_dup.status_code, 201)
+            mid_c = uuid.UUID(r_dup.json()["materialId"])
+            ver_c = uuid.UUID(r_dup.json()["versionId"])
+
+            # A manteve seus trechos próprios intactos (version_id=ver_a, content_id=None) e vinculou content_id
+            self.assertEqual(self.state["versions"][ver_a]["content_id"], mc_id)
+            a_own_ids = [ch["id"] for ch in self.state["chunks"] if ch.get("version_id") == ver_a]
+            self.assertEqual(a_own_ids, [chunk_a0, chunk_a1])
+
+            # Depois da duplicação: GET /chunks/{chunk_A0} -> 200 e GET /chunks/{chunk_C0} -> 200
+            r_post_a = self.client.get(
+                f"/knowledge/v1/collections/{self.col_a}/materials/{mid_a}/versions/{ver_a}/chunks/{chunk_a0}",
+                headers=self.headers,
+            )
+            self.assertEqual(r_post_a.status_code, 200)
+            self.assertEqual(r_post_a.json()["source"]["chunkId"], str(chunk_a0))
+
+            r_post_c = self.client.get(
+                f"/knowledge/v1/collections/{col_c}/materials/{mid_c}/versions/{ver_c}/chunks/{chunk_b0}",
+                headers=self.headers,
+            )
+            self.assertEqual(r_post_c.status_code, 200)
+            self.assertEqual(r_post_c.json()["source"]["chunkId"], str(chunk_b0))
+
+            # version_chunks e chunk_context preservam UUIDs originais de A e compartilham B->C sem duplicação
+            repo_a = Materials("postgresql://unused", self.storage, self.col_a, self.owner_id)
+            repo_b = Materials("postgresql://unused", self.storage, self.col_b, self.owner_id)
+            repo_c = Materials("postgresql://unused", self.storage, col_c, self.owner_id)
+
+            a_page = repo_a.version_chunks(mid_a, ver_a, 0, 10)
+            self.assertEqual([item["source"]["chunkId"] for item in a_page["items"]], [str(chunk_a0), str(chunk_a1)])
+            c_page = repo_c.version_chunks(mid_c, ver_c, 0, 10)
+            self.assertEqual([item["source"]["chunkId"] for item in c_page["items"]], [str(chunk_b0), str(chunk_b1)])
+
+            a_ctx = repo_a.chunk_context(mid_a, ver_a, chunk_a0, 1, 1)
+            self.assertEqual(a_ctx["target"]["source"]["chunkId"], str(chunk_a0))
+            self.assertEqual([h["source"]["chunkId"] for h in a_ctx["after"]], [str(chunk_a1)])
+
+            # Busca nas três coleções sem hits duplicados em A
+            hits_a = repo_a.search("Texto exclusivo legado")
+            hits_b = repo_b.search("Texto exclusivo legado")
+            hits_c = repo_c.search("Texto exclusivo legado")
+            self.assertEqual(len(hits_a), 1)
+            self.assertEqual(hits_a[0]["source"]["chunkId"], str(chunk_a0))
+            self.assertEqual(len(hits_b), 1)
+            self.assertEqual(hits_b[0]["source"]["chunkId"], str(chunk_b0))
+            self.assertEqual(len(hits_c), 1)
+            self.assertEqual(hits_c[0]["source"]["chunkId"], str(chunk_b0))
+
+            # sweep_files nunca remove arquivo único se mc.storage_key for None (não demo-v1)
+            saved_key = self.state["contents"][mc_id]["storage_key"]
+            self.state["contents"][mc_id]["storage_key"] = None
+            sweep_files(_FakeConn(self.state, self.owner_locks), self.storage)
+            self.assertTrue((self.storage / str(ver_b)).is_file())
+            self.state["contents"][mc_id]["storage_key"] = saved_key
+
+            # Excluir A: remove trechos próprios e arquivo redundante ver_a, preservando B e C
+            self.assertEqual(
+                self.client.delete(f"/knowledge/v1/collections/{self.col_a}/materials/{mid_a}", headers=self.headers).status_code,
+                202,
+            )
+            reconcile(_FakeConn(self.state, self.owner_locks), self.storage)
+            self.assertFalse((self.storage / str(ver_a)).is_file())
+            self.assertTrue((self.storage / str(ver_b)).is_file())
+            self.assertEqual(repo_b.chunk(mid_b, ver_b, chunk_b0)["source"]["chunkId"], str(chunk_b0))
+            self.assertEqual(repo_c.chunk(mid_c, ver_c, chunk_b0)["source"]["chunkId"], str(chunk_b0))
+
+            # Excluir B: preserva material_contents, chunks compartilhados e arquivo ver_b para C
+            self.assertEqual(
+                self.client.delete(f"/knowledge/v1/collections/{self.col_b}/materials/{mid_b}", headers=self.headers).status_code,
+                202,
+            )
+            reconcile(_FakeConn(self.state, self.owner_locks), self.storage)
+            self.assertTrue((self.storage / str(ver_b)).is_file())
+            self.assertIn(mc_id, self.state["contents"])
+            self.assertEqual(repo_c.chunk(mid_c, ver_c, chunk_b0)["source"]["chunkId"], str(chunk_b0))
+            self.assertEqual(len(repo_c.search("Texto exclusivo legado")), 1)
+
+            # Excluir C (último vínculo): expurgo lógico e físico completo
+            self.assertEqual(
+                self.client.delete(f"/knowledge/v1/collections/{col_c}/materials/{mid_c}", headers=self.headers).status_code,
+                202,
+            )
+            reconcile(_FakeConn(self.state, self.owner_locks), self.storage)
+            self.assertFalse((self.storage / str(ver_b)).is_file())
+            self.assertNotIn(mc_id, self.state["contents"])
+            self.assertEqual(self.state["chunks"], [])
+
+
+@unittest.skipUnless(
+    os.environ.get("DATABASE_URL"),
+    "DATABASE_URL não configurada para teste de regressão em PostgreSQL real",
+)
+class MaterialOrganizationPostgresRegressionTests(unittest.TestCase):
+    def setUp(self):
+        self.db_url = os.environ["DATABASE_URL"]
+        self.store = PgKnowledgeStore(self.db_url)
+        self.store.apply_migrations()
+        self.owner_id = uuid.uuid4()
+        self.col_a = uuid.uuid4()
+        self.col_b = uuid.uuid4()
+        self.col_c = uuid.uuid4()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.storage = Path(self.tmp.name)
+        self.internal_token = "pg-test-internal-token"
+        self.env = patch.dict("os.environ", {
+            "PRIVATE_STORAGE_DIR": str(self.storage),
+            "PUBLIC_ORIGIN": "http://localhost:8080",
+        })
+        self.env.start()
+        app = create_knowledge_app(
+            store=self.store,
+            internal_service_token=self.internal_token,
+            broker_health_fn=lambda: True,
+        )
+        self.client = TestClient(app)
+        self.client.cookies.set("gaplab_session", "pg-sess-token")
+        self.headers = {"Origin": "http://localhost:8080"}
+        self.svc_headers = {"Authorization": f"Bearer {self.internal_token}"}
+
+    def tearDown(self):
+        try:
+            with psycopg.connect(self.db_url) as conn:
+                conn.execute("DELETE FROM materials WHERE owner_id=%s", (self.owner_id,))
+                conn.execute("DELETE FROM material_contents WHERE owner_id=%s", (self.owner_id,))
+                conn.execute("DELETE FROM organization_idempotency WHERE owner_id=%s", (self.owner_id,))
+        finally:
+            self.env.stop()
+            self.tmp.cleanup()
+
+    def _auth_owner(self, _study_url, _token, _session, _cid, _action, _activity, _iid):
+        exp = (datetime.now(timezone.utc) + timedelta(minutes=15)).isoformat().replace("+00:00", "Z")
+        return {"ownerId": str(self.owner_id), "expiresAt": exp}
+
+    def _seed_legacy_a(self, conn, raw: bytes, *, with_chunk_index: bool) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID]:
+        mid_a = uuid.uuid4()
+        ver_a = uuid.uuid4()
+        chunk_a0 = uuid.uuid4()
+        chunk_a1 = uuid.uuid4()
+        digest = hashlib.sha256(raw).hexdigest()
+        (self.storage / str(ver_a)).write_bytes(raw)
+        conn.execute(
+            """
+            INSERT INTO materials(id, collection_id, owner_id, status, name, original_name, current_version_id)
+            VALUES (%s, %s, %s, 'READY', 'LegadoA.md', 'LegadoA.md', %s)
+            """,
+            (mid_a, self.col_a, self.owner_id, ver_a),
+        )
+        conn.execute(
+            """
+            INSERT INTO material_versions(
+                id, material_id, content_id, content_hash, status, media_type, embedding_status,
+                version_number, word_count, chunk_count, top_terms
+            )
+            VALUES (%s, %s, NULL, %s, 'READY', 'text/markdown', 'NOT_REQUESTED', 1, 8, 2, ARRAY['legado','segundo'])
+            """,
+            (ver_a, mid_a, digest),
+        )
+        conn.execute(
+            """
+            INSERT INTO chunks(id, version_id, content_id, chunk_index, page_or_section, content)
+            VALUES
+                (%s, %s, NULL, %s, 'Introducao', '# Introducao\nTexto exclusivo legado'),
+                (%s, %s, NULL, %s, 'Conclusao', '# Conclusao\nSegundo bloco exclusivo')
+            """,
+            (chunk_a0, ver_a, 0 if with_chunk_index else None, chunk_a1, ver_a, 1 if with_chunk_index else None),
+        )
+        return mid_a, ver_a, chunk_a0, chunk_a1
+
+    def test_pg_legacy_a_upload_b_duplicate_a_to_c_preserves_uuids_and_lifecycle(self):
+        raw = b"# Introducao\nTexto exclusivo legado\n# Conclusao\nSegundo bloco exclusivo"
+        with psycopg.connect(self.db_url) as conn:
+            mid_a, ver_a, chunk_a0, chunk_a1 = self._seed_legacy_a(conn, raw, with_chunk_index=True)
+
+        with patch("src.api.app.authorize_collection_via_study", side_effect=self._auth_owner):
+            # 1. GET /chunks/{chunk_A} -> 200 antes da duplicação
+            r_pre = self.client.get(
+                f"/knowledge/v1/collections/{self.col_a}/materials/{mid_a}/versions/{ver_a}/chunks/{chunk_a0}",
+                headers=self.headers,
+            )
+            self.assertEqual(r_pre.status_code, 200)
+            self.assertEqual(r_pre.json()["source"]["chunkId"], str(chunk_a0))
+
+            # 2. Upload de B com o mesmo conteúdo + processamento pelo worker
+            r_up = self.client.post(
+                f"/knowledge/v1/collections/{self.col_b}/materials",
+                files={"file": ("UploadB.md", raw, "text/markdown")},
+                headers=self.headers,
+            )
+            self.assertEqual(r_up.status_code, 202)
+            mid_b = uuid.UUID(r_up.json()["materialId"])
+            ver_b = uuid.UUID(r_up.json()["versionId"])
+
+            with psycopg.connect(self.db_url) as conn:
+                outbox_row = conn.execute(
+                    "SELECT payload FROM outbox_events WHERE type='ProcessDocument.v1' AND payload->'payload'->>'versionId'=%s",
+                    (str(ver_b),),
+                ).fetchone()
+                self.assertIsNotNone(outbox_row)
+                self.assertTrue(process(conn, self.storage, outbox_row[0]))
+                b_chunks = conn.execute(
+                    """
+                    SELECT c.id, v.content_id FROM chunks c
+                    JOIN material_versions v ON v.content_id = c.content_id
+                    WHERE v.id = %s
+                    ORDER BY c.chunk_index ASC
+                    """,
+                    (ver_b,),
+                ).fetchall()
+                self.assertEqual(len(b_chunks), 2)
+                chunk_b0, mc_id = b_chunks[0][0], b_chunks[0][1]
+
+            # 3. Duplicar A -> C
+            r_dup = self.client.post(
+                f"/knowledge/v1/collections/{self.col_a}/materials/{mid_a}/duplicate",
+                json={"targetCollectionId": str(self.col_c), "name": "CopiaC.md"},
+                headers=self.headers,
+            )
+            self.assertEqual(r_dup.status_code, 201)
+            mid_c = uuid.UUID(r_dup.json()["materialId"])
+            ver_c = uuid.UUID(r_dup.json()["versionId"])
+
+            with psycopg.connect(self.db_url) as conn:
+                a_ver_row = conn.execute(
+                    "SELECT content_id FROM material_versions WHERE id=%s",
+                    (ver_a,),
+                ).fetchone()
+                self.assertEqual(a_ver_row[0], mc_id)
+                a_own = conn.execute(
+                    "SELECT id, content_id FROM chunks WHERE version_id=%s ORDER BY chunk_index ASC",
+                    (ver_a,),
+                ).fetchall()
+                self.assertEqual(a_own, [(chunk_a0, None), (chunk_a1, None)])
+                c_own = conn.execute(
+                    "SELECT id FROM chunks WHERE version_id=%s",
+                    (ver_c,),
+                ).fetchall()
+                self.assertEqual(c_own, [])
+
+            # 4. GET /chunks/{chunk_A} -> 200 depois da duplicação e GET /chunks/{chunk_C} -> 200
+            r_post_a = self.client.get(
+                f"/knowledge/v1/collections/{self.col_a}/materials/{mid_a}/versions/{ver_a}/chunks/{chunk_a0}",
+                headers=self.headers,
+            )
+            self.assertEqual(r_post_a.status_code, 200)
+            self.assertEqual(r_post_a.json()["source"]["chunkId"], str(chunk_a0))
+
+            r_post_c = self.client.get(
+                f"/knowledge/v1/collections/{self.col_c}/materials/{mid_c}/versions/{ver_c}/chunks/{chunk_b0}",
+                headers=self.headers,
+            )
+            self.assertEqual(r_post_c.status_code, 200)
+            self.assertEqual(r_post_c.json()["source"]["chunkId"], str(chunk_b0))
+
+            # Listagem de chunks, context e validateSource para A, B e C
+            r_list_a = self.client.get(
+                f"/knowledge/v1/collections/{self.col_a}/materials/{mid_a}/versions/{ver_a}/chunks",
+                headers=self.headers,
+            )
+            self.assertEqual(r_list_a.status_code, 200)
+            self.assertEqual(
+                [item["source"]["chunkId"] for item in r_list_a.json()["items"]],
+                [str(chunk_a0), str(chunk_a1)],
+            )
+
+            r_ctx_a = self.client.get(
+                f"/knowledge/v1/collections/{self.col_a}/materials/{mid_a}/versions/{ver_a}/chunks/{chunk_a0}/context",
+                headers=self.headers,
+            )
+            self.assertEqual(r_ctx_a.status_code, 200)
+            self.assertEqual(r_ctx_a.json()["target"]["source"]["chunkId"], str(chunk_a0))
+            self.assertEqual([h["source"]["chunkId"] for h in r_ctx_a.json()["after"]], [str(chunk_a1)])
+
+            for col, mid, vid, cid in (
+                (self.col_a, mid_a, ver_a, chunk_a0),
+                (self.col_b, mid_b, ver_b, chunk_b0),
+                (self.col_c, mid_c, ver_c, chunk_b0),
+            ):
+                val = self.client.post(
+                    f"/knowledge/v1/internal/collections/{col}/sources/validate",
+                    headers=self.svc_headers,
+                    json={"materialId": str(mid), "versionId": str(vid), "chunkId": str(cid)},
+                )
+                self.assertEqual(val.status_code, 204)
+
+            # 5. Busca funcional nas três coleções sem duplicados em A
+            for col, expected_cid in (
+                (self.col_a, str(chunk_a0)),
+                (self.col_b, str(chunk_b0)),
+                (self.col_c, str(chunk_b0)),
+            ):
+                s = self.client.post(
+                    f"/knowledge/v1/collections/{col}/search",
+                    json={"query": "Texto exclusivo legado", "mode": "LEXICAL"},
+                    headers=self.headers,
+                )
+                self.assertEqual(s.status_code, 200)
+                hits = s.json()["results"]
+                self.assertEqual(len(hits), 1)
+                self.assertEqual(hits[0]["source"]["chunkId"], expected_cid)
+
+            # 6. Exclusão de A sem afetar B e C
+            self.assertEqual(
+                self.client.delete(
+                    f"/knowledge/v1/collections/{self.col_a}/materials/{mid_a}",
+                    headers=self.headers,
+                ).status_code,
+                202,
+            )
+            with psycopg.connect(self.db_url) as conn:
+                reconcile(conn, self.storage)
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM chunks WHERE version_id=%s", (ver_a,)).fetchone()[0], 0)
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM chunks WHERE content_id=%s", (mc_id,)).fetchone()[0], 2)
+            self.assertFalse((self.storage / str(ver_a)).is_file())
+            self.assertTrue((self.storage / str(ver_b)).is_file())
+
+            for col, mid, vid in ((self.col_b, mid_b, ver_b), (self.col_c, mid_c, ver_c)):
+                self.assertEqual(
+                    self.client.get(
+                        f"/knowledge/v1/collections/{col}/materials/{mid}/versions/{vid}/chunks/{chunk_b0}",
+                        headers=self.headers,
+                    ).status_code,
+                    200,
+                )
+                s = self.client.post(
+                    f"/knowledge/v1/collections/{col}/search",
+                    json={"query": "Segundo bloco exclusivo", "mode": "LEXICAL"},
+                    headers=self.headers,
+                )
+                self.assertEqual(s.status_code, 200)
+                self.assertEqual(len(s.json()["results"]), 1)
+
+            # 7. Exclusão de B sem afetar C
+            self.assertEqual(
+                self.client.delete(
+                    f"/knowledge/v1/collections/{self.col_b}/materials/{mid_b}",
+                    headers=self.headers,
+                ).status_code,
+                202,
+            )
+            with psycopg.connect(self.db_url) as conn:
+                reconcile(conn, self.storage)
+                self.assertIsNotNone(conn.execute("SELECT 1 FROM material_contents WHERE id=%s", (mc_id,)).fetchone())
+            self.assertTrue((self.storage / str(ver_b)).is_file())
+            self.assertEqual(
+                self.client.get(
+                    f"/knowledge/v1/collections/{self.col_c}/materials/{mid_c}/versions/{ver_c}/chunks/{chunk_b0}",
+                    headers=self.headers,
+                ).status_code,
+                200,
+            )
+            dl_c = self.client.get(
+                f"/knowledge/v1/collections/{self.col_c}/materials/{mid_c}/versions/{ver_c}/file",
+                headers=self.headers,
+            )
+            self.assertEqual(dl_c.status_code, 200)
+            self.assertEqual(dl_c.content, raw)
+
+            # 8. Exclusão de C -> expurgo físico e lógico completo
+            self.assertEqual(
+                self.client.delete(
+                    f"/knowledge/v1/collections/{self.col_c}/materials/{mid_c}",
+                    headers=self.headers,
+                ).status_code,
+                202,
+            )
+            with psycopg.connect(self.db_url) as conn:
+                reconcile(conn, self.storage)
+                self.assertIsNone(conn.execute("SELECT 1 FROM material_contents WHERE id=%s", (mc_id,)).fetchone())
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM chunks WHERE content_id=%s", (mc_id,)).fetchone()[0], 0)
+            self.assertFalse((self.storage / str(ver_b)).is_file())
+
+    def test_pg_reconcile_repairs_legacy_chunk_index_after_b_and_c_preserving_uuids(self):
+        raw = b"# Introducao\nTexto exclusivo legado\n# Conclusao\nSegundo bloco exclusivo"
+        with psycopg.connect(self.db_url) as conn:
+            mid_a, ver_a, chunk_a0, chunk_a1 = self._seed_legacy_a(conn, raw, with_chunk_index=False)
+
+        with patch("src.api.app.authorize_collection_via_study", side_effect=self._auth_owner):
+            r_up = self.client.post(
+                f"/knowledge/v1/collections/{self.col_b}/materials",
+                files={"file": ("UploadB.md", raw, "text/markdown")},
+                headers=self.headers,
+            )
+            self.assertEqual(r_up.status_code, 202)
+            ver_b = uuid.UUID(r_up.json()["versionId"])
+            with psycopg.connect(self.db_url) as conn:
+                outbox_row = conn.execute(
+                    "SELECT payload FROM outbox_events WHERE type='ProcessDocument.v1' AND payload->'payload'->>'versionId'=%s",
+                    (str(ver_b),),
+                ).fetchone()
+                self.assertTrue(process(conn, self.storage, outbox_row[0]))
+
+            r_dup = self.client.post(
+                f"/knowledge/v1/collections/{self.col_a}/materials/{mid_a}/duplicate",
+                json={"targetCollectionId": str(self.col_c), "name": "CopiaC.md"},
+                headers=self.headers,
+            )
+            self.assertEqual(r_dup.status_code, 201)
+
+            with psycopg.connect(self.db_url) as conn:
+                reconcile(conn, self.storage)
+                repaired = conn.execute(
+                    "SELECT id, chunk_index FROM chunks WHERE version_id=%s ORDER BY chunk_index ASC",
+                    (ver_a,),
+                ).fetchall()
+                self.assertEqual(repaired, [(chunk_a0, 0), (chunk_a1, 1)])
+
+            r_list_a = self.client.get(
+                f"/knowledge/v1/collections/{self.col_a}/materials/{mid_a}/versions/{ver_a}/chunks",
+                headers=self.headers,
+            )
+            self.assertEqual(r_list_a.status_code, 200)
+            self.assertEqual(
+                [item["source"]["chunkId"] for item in r_list_a.json()["items"]],
+                [str(chunk_a0), str(chunk_a1)],
+            )
 
 
 if __name__ == "__main__":

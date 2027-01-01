@@ -1,8 +1,10 @@
+import os
 import unittest
 import uuid
 from unittest.mock import MagicMock, patch
 
 import httpx
+import psycopg
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
@@ -209,6 +211,89 @@ class KnowledgeFoundationTests(unittest.TestCase):
                 )
         self.assertEqual(ctx.exception.status_code, 503)
         self.assertEqual(ctx.exception.detail["code"], "UNAVAILABLE")
+
+    def test_pg_store_validate_source_accepts_legacy_and_shared_content_chunks(self) -> None:
+        pg_store = PgKnowledgeStore("postgresql://user:pass@localhost:5432/db")
+        cur = MagicMock()
+        cur.fetchone.side_effect = [("READY", "READY"), ("READY", "PROCESSING"), None]
+        cur_cm = MagicMock()
+        cur_cm.__enter__.return_value = cur
+        conn = MagicMock()
+        conn.cursor.return_value = cur_cm
+        conn_cm = MagicMock()
+        conn_cm.__enter__.return_value = conn
+
+        with patch("src.db.psycopg.connect", return_value=conn_cm):
+            self.assertEqual(
+                pg_store.validate_source(self.collection_id, self.material_id, self.ready_version_id, self.ready_chunk_id),
+                "READY",
+            )
+            self.assertEqual(
+                pg_store.validate_source(self.collection_id, self.material_id, self.pending_version_id, self.pending_chunk_id),
+                "NOT_READY",
+            )
+            self.assertEqual(
+                pg_store.validate_source(self.collection_id, self.material_id, self.ready_version_id, str(uuid.uuid4())),
+                "NOT_FOUND",
+            )
+        sql = " ".join(cur.execute.call_args_list[0].args[0].split())
+        self.assertIn("(c.content_id = mv.content_id OR (c.content_id IS NULL AND c.version_id = mv.id))", sql)
+
+    @unittest.skipUnless(
+        os.environ.get("DATABASE_URL"),
+        "DATABASE_URL não configurada para validação em PostgreSQL real",
+    )
+    def test_pg_store_validate_source_real_postgres_legacy_and_shared_chunks(self) -> None:
+        db_url = os.environ["DATABASE_URL"]
+        pg_store = PgKnowledgeStore(db_url)
+        pg_store.apply_migrations()
+        owner_id = uuid.uuid4()
+        col_a, col_c = uuid.uuid4(), uuid.uuid4()
+        mid_a, ver_a, chunk_a = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        mid_c, ver_c, chunk_c = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        mc_id = uuid.uuid4()
+
+        try:
+            with psycopg.connect(db_url) as conn:
+                conn.execute(
+                    """
+                    INSERT INTO material_contents(id, owner_id, content_hash, media_type, storage_key)
+                    VALUES (%s, %s, %s, 'text/markdown', %s)
+                    """,
+                    (mc_id, owner_id, f"hash-{owner_id}", str(ver_c)),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO materials(id, collection_id, owner_id, status, name, original_name, current_version_id)
+                    VALUES (%s, %s, %s, 'READY', 'A.md', 'A.md', %s),
+                           (%s, %s, %s, 'READY', 'C.md', 'A.md', %s)
+                    """,
+                    (mid_a, col_a, owner_id, ver_a, mid_c, col_c, owner_id, ver_c),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO material_versions(id, material_id, content_id, content_hash, status, media_type)
+                    VALUES (%s, %s, %s, %s, 'READY', 'text/markdown'),
+                           (%s, %s, %s, %s, 'READY', 'text/markdown')
+                    """,
+                    (ver_a, mid_a, mc_id, f"hash-{owner_id}", ver_c, mid_c, mc_id, f"hash-{owner_id}"),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO chunks(id, version_id, content_id, chunk_index, page_or_section, content)
+                    VALUES (%s, %s, NULL, 0, 'SecA', 'Texto legado A'),
+                           (%s, NULL, %s, 0, 'SecA', 'Texto compartilhado C')
+                    """,
+                    (chunk_a, ver_a, chunk_c, mc_id),
+                )
+
+            self.assertEqual(pg_store.validate_source(str(col_a), str(mid_a), str(ver_a), str(chunk_a)), "READY")
+            self.assertEqual(pg_store.validate_source(str(col_c), str(mid_c), str(ver_c), str(chunk_c)), "READY")
+            self.assertEqual(pg_store.validate_source(str(col_c), str(mid_c), str(ver_c), str(chunk_a)), "NOT_FOUND")
+        finally:
+            with psycopg.connect(db_url) as conn:
+                conn.execute("DELETE FROM materials WHERE owner_id=%s", (owner_id,))
+                conn.execute("DELETE FROM material_contents WHERE owner_id=%s", (owner_id,))
 
 
 if __name__ == "__main__":
