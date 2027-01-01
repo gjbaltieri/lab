@@ -576,7 +576,6 @@
           "materialId": {"type":"string","format":"uuid"},
           "versionId": {"type":"string","format":"uuid"},
           "name": {"type":"string","minLength":1,"maxLength":255},
-          "originalName": {"type":"string","minLength":1,"maxLength":255},
           "status": {"type":"string","enum":["PENDING","PROCESSING","READY","FAILED"]},
           "embeddingStatus": {"type":"string","enum":["NOT_REQUESTED","PENDING","READY","FAILED"]},
           "coverage": {"type":"string","enum":["UNKNOWN","FULL","PARTIAL"]},

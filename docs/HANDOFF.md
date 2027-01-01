@@ -652,3 +652,31 @@ Correções completas para todos os bloqueantes (`B1`–`B4`) e os quatro ajuste
   - `tests/e2e/recovery.py`: **passou** (`CT-05`, `CT-04`, `T005-I6`, `CT-09`).
   - `tests/e2e/materials.py`: **passou** (`B2`, `B3`, `B4`, `I1`, cota `49/50` e `50/50`, exclusão em ambas as ordens e concorrência via `ThreadPoolExecutor`).
   - `node tests/e2e/browser.mjs`: **passou** (`CT-16 T-007 OK`, incluindo `B1`, `I1`, `I2`, `I3` em desktop e `375×812`).
+
+## 01/01/2027 — T-007.2 — Gemini / Antigravity — correção pontual à reconferência `58cd39c` (`180f30e`)
+
+Correções pontuais para os bloqueantes de privacidade (`B1/B3`) e integridade de arquivos (`B2/B3`), falha na CI (`tests/e2e/materials.py:346`) e ressalvas do [parecer `58cd39c`](reviews/T-007.2-recheck-180f30e.md) na branch `gemini/t-007-2-organization` (`T-007.2` permanece `IN_REVIEW`, sem merge em `main` e sem iniciar `T-008`, orçamento R$ 0 mantido).
+
+### Subagentes acionados
+- **Software Architect (`gaplab-arch-recheck` · `c09b0c50-2b0e-4b10-9810-8de5051bc168`):** auditoria do desenho de privacidade (`organization_idempotency`), coordenação atômica de `sweep_files` + `complete`/`duplicate`, reparo de `chunk_index IS NULL` e migração incremental `005 -> 006`.
+- **Backend Engineer (`gaplab-back-recheck` · `cdfc145c-db3e-4ef8-b0d3-378860e9bde4`):** `services/knowledge/` (`005` restaurada + `006`, privacidade `B1/B3`, atomicidade `B2/B3`, reparo de legados e `test_organization.py`).
+- **QA Engineer (`gaplab-qa-recheck` · `ab0d9369-e850-46cc-9e35-bd7348831b60`):** `tests/e2e/materials.py` e `tests/e2e/browser.mjs` (diagnóstico HTTP na linha 346, barreira real de concorrência, cota `10`, migração incremental, botão desabilitado e validação de bytes no Chrome).
+
+### Correções implementadas
+- **1. Privacidade B1/B3 (`006_content_identity_and_idempotency.sql`, `materials.py`, `jobs.py`):** `organization_idempotency` passa a registrar `source_material_id` e `target_material_id`; `Materials.delete()` expurga `response_body = '{}'` já em `DELETING` (sem adquirir advisory lock após `FOR UPDATE` para evitar deadlock AB-BA) e `reconcile()` repete o expurgo em `DELETED`; `_lookup_idempotency` e `rename`/`move`/`duplicate` revalidam autorização (`confirm()`) e disponibilidade viva (`FOR SHARE`, `NOT IN ('DELETING', 'DELETED')`, checando destino em `move` e origem+destino em `duplicate`), retornando `404 NOT_FOUND` sem dados privados e sem recriar ao repetir chaves antigas (`409 IDEMPOTENCY_CONFLICT` se payload divergir).
+- **2. Integridade B2/B3 (`jobs.py`, `materials.py`):** `sweep_files()` agora executa cada arquivo dentro de transação travada por `pg_advisory_xact_lock(owner_id)` com consulta SQL única (`FOR UPDATE` em `material_versions` + checagem de `material_contents.storage_key`), realizando `unlink` dentro da transação travada; promoção de legado mantém `version_id = NULL` (limpando órfãos duplicados entre coleções quando `content_id != new_cid`) e `reconcile()` / `_reconcile_legacy_version()` reparam `chunk_index IS NULL` também via `content_id` e `COALESCE(mc.storage_key, v.id::text)`.
+- **3. Migração incremental (`005_material_organization.sql`, `006_content_identity_and_idempotency.sql`):** `005` restaurada ao formato exato de `cd1f184` e novas estruturas/colunas movidas para a `006` totalmente idempotente (`ADD COLUMN IF NOT EXISTS source_material_id`, `target_material_id` e expurgo de linhas anteriores sem vínculo).
+- **4. Contratos, Frontend e E2E/CI (`knowledge.openapi.json`, `api.ts`, `Materials.tsx`, `api.test.ts`, `materials.py`, `browser.mjs`):** removida propriedade residual `originalName` do schema `Material` v1; truncamento Unicode por code points (`sliceByCodePoints`) em `defaultDuplicateName`; botão de confirmação desabilitado enquanto não houver destino válido; ordem `Renomear`, `Mover`, `Duplicar`, `Abrir`, `Baixar`, `Excluir`; diagnóstico HTTP sanitizado e tratamento de `429`/`503` transitórios via `Retry-After` em `tests/e2e/materials.py`.
+
+### Evidências reais executadas após a última edição
+- `git diff --check e42c927...HEAD`: exit `0`.
+- `contracts/Test-Contracts.ps1`: exit `0` (**31** operações HTTP, **5** exemplos RabbitMQ; aviso parcial para `Test-Json` no PowerShell 5.1).
+- `node --test services/study/tests/study.test.ts`: exit `0` (**8/8** passaram).
+- `npm --prefix apps/web test`, `typecheck` e `build`: exit `0` (**28/28** passaram, incluindo Unicode `'a'.repeat(241) + '📚z.pdf'`).
+- `python -B -m unittest discover -s tests -p "test_*.py" -v` (imagem `gaplab-t007-2-recheck-knowledge-api`): exit `0` (**68/68** passaram, incluindo validação estrita de `Material`/`LibraryItem` v1, rollback, isolamento `403`, cota `10`, `B1/B3` e `B2/B3`).
+- **PostgreSQL 16 real + suíte E2E isolada (`gaplab-t007-2-recheck`, porta `18163`, limpa com `down -v`):**
+  - `tests/e2e/recovery.py`: **passou** (`CT-05`, `CT-04`, `T005-I6`, `CT-09`).
+  - `tests/e2e/materials.py`: **passou** (`B1/B3` antes/em `DELETING`/após `DELETED`, barreira real `threading.Barrier` entre `sweep_files` e promoção de legado + reparo `chunk_index IS NULL`, cota `10` e `49/50`, e migração incremental `001..004 -> cd1f184-005 -> 006`).
+  - `node tests/e2e/browser.mjs`: **passou** (`CT-16 T-007 OK`, incluindo botão desabilitado sem destino, comparação de bytes do download e ausência de `originalName` em `/library` e `/materials`).
+
+Solicitada nova reconferência independente do OpenAI Codex após a publicação deste commit e confirmação da CI verde.

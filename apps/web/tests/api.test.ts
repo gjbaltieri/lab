@@ -441,6 +441,12 @@ test('splitMaterialName e defaultDuplicateName preservam extensão .md/.pdf no t
   assert.equal(resMd.length, 255);
   assert.ok(resMd.startsWith('Cópia de '));
   assert.ok(resMd.endsWith('.md'));
+
+  const unicodeExact = 'a'.repeat(241) + '📚z.pdf';
+  const unicodeTrunc = defaultDuplicateName(unicodeExact, 'application/pdf');
+  assert.ok(unicodeTrunc.length <= 255 && unicodeTrunc.endsWith('.pdf'));
+  assert.equal(unicodeTrunc.isWellFormed(), true);
+  assert.ok(!unicodeTrunc.includes('\uFFFD'));
 });
 
 test('handleOrgActionError (B1) invalida privacidade em 403/404/503, revalida origem quando destino falha e mantém 409/400/429 no modal', async () => {

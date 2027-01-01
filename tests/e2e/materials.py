@@ -1,28 +1,131 @@
 """Executar dentro de knowledge-api, somente em Compose descartável."""
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+import hashlib
 import io
 import os
-import time
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from uuid import uuid4
+import threading
+import time
+import urllib.parse
+from uuid import UUID, uuid4
 
 import httpx
 import psycopg
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
+from src.db import MIGRATIONS, PgKnowledgeStore
+from src.worker.extract import extract
+from src.worker.jobs import sweep_files
+
 ORIGIN = os.environ["PUBLIC_ORIGIN"]
 STUDY = "/study/v1"
 ROOT = "/knowledge/v1/collections/"
 MD = "text/markdown"
 PDF = "application/pdf"
+CD1F184_005_SQL = """
+ALTER TABLE materials
+    ADD COLUMN IF NOT EXISTS original_name text;
+
+UPDATE materials
+SET original_name = name
+WHERE original_name IS NULL
+  AND name IS NOT NULL;
+"""
+
+
+def _sanitize_error_body(res):
+    try:
+        data = res.json()
+    except ValueError:
+        return f"<non-json bytes={len(res.content)}>"
+    if isinstance(data, dict):
+        safe = {
+            k: data[k]
+            for k in ("code", "message", "correlationId", "retryable", "status", "errorCode")
+            if k in data
+        }
+        return safe or {"keys": sorted(data.keys())}
+    return f"<json {type(data).__name__}>"
+
+
+def _retry_after_seconds(res, default=0.25):
+    raw = res.headers.get("retry-after")
+    if not raw:
+        return default
+    try:
+        return min(max(float(raw), 0.05), 5.0)
+    except ValueError:
+        pass
+    try:
+        dt = parsedate_to_datetime(raw)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        delay = (dt - datetime.now(timezone.utc)).total_seconds()
+        return min(max(delay, 0.05), 5.0)
+    except (TypeError, ValueError):
+        return default
+
+
+def post_upload(http_client, url, file, *, max_transient=3):
+    for attempt in range(max_transient + 1):
+        res = http_client.post(url, files={"file": file})
+        if res.status_code == 202:
+            return res
+        body = _sanitize_error_body(res)
+        code = body.get("code") if isinstance(body, dict) else None
+        is_nginx_busy = (
+            res.status_code == 429
+            and isinstance(body, dict)
+            and body.get("retryable") is True
+            and body.get("message") == "Aguarde antes de repetir."
+        )
+        is_transient = res.status_code == 503 or is_nginx_busy or (
+            res.status_code == 429 and code != "QUOTA_EXCEEDED" and "retry-after" in res.headers
+        )
+        if is_transient and attempt < max_transient:
+            time.sleep(_retry_after_seconds(res))
+            continue
+        raise AssertionError(f"Upload inesperado em {url}: HTTP {res.status_code} {body}")
+    raise AssertionError(f"Upload excedeu retentativas transitórias em {url}")
+
+
+def poll_version(http_client, path, expected="READY", *, max_polls=75, interval=0.2, check_no_cookie=True):
+    transient_retries = 0
+    last_transient = None
+    for _ in range(max_polls):
+        state = http_client.get(path)
+        if state.status_code in (429, 503):
+            last_transient = (state.status_code, _sanitize_error_body(state))
+            transient_retries += 1
+            if transient_retries > 5:
+                raise AssertionError(f"Erro transitório persistente ao consultar {path}: HTTP {last_transient[0]} {last_transient[1]}")
+            time.sleep(_retry_after_seconds(state))
+            continue
+        assert state.status_code == 200, (
+            f"Erro inesperado ao consultar {path}: HTTP {state.status_code} {_sanitize_error_body(state)}"
+        )
+        if check_no_cookie:
+            assert "set-cookie" not in state.headers
+        item = state.json()
+        assert isinstance(item, dict) and "status" in item, (
+            f"Resposta 200 sem status em {path}: keys={sorted(item.keys()) if isinstance(item, dict) else type(item).__name__}"
+        )
+        if item["status"] in ("READY", "FAILED"):
+            assert item["status"] == expected, (item["status"], _sanitize_error_body(state))
+            return item
+        time.sleep(interval)
+    raise AssertionError(f"Tempo de processamento excedido em {path}; último transitório={last_transient}")
 
 
 def client(demo=False):
     http = httpx.Client(base_url="http://gateway", headers={"Origin": ORIGIN}, timeout=10)
     path = "/demo-sessions" if demo else "/auth/register"
     body = {} if demo else {"email": f"{uuid4()}@example.invalid", "password": str(uuid4())}
-    assert http.post(STUDY + path, json=body).status_code == 201
+    res = http.post(STUDY + path, json=body)
+    assert res.status_code == 201, (res.status_code, _sanitize_error_body(res))
     return http
 
 
@@ -48,23 +151,16 @@ def upload(file):
 
 
 def finish(response, expected="READY"):
-    assert response.status_code == 202, (response.status_code, response.text[:180])
-    path = response.headers["Location"]
-    for _ in range(75):
-        state = user.get(path)
-        assert state.status_code == 200 and "set-cookie" not in state.headers
-        item = state.json()
-        if item["status"] in ("READY", "FAILED"):
-            assert item["status"] == expected, item["status"]
-            return item
-        time.sleep(.4)
-    raise AssertionError("Tempo de processamento excedido")
+    assert response.status_code == 202, (response.status_code, _sanitize_error_body(response))
+    return poll_version(user, response.headers["Location"], expected=expected, max_polls=75, interval=0.4)
 
 
 def search(query):
     response = user.post(base + "/search", json={"query": query, "mode": "HYBRID"})
-    assert response.status_code == 200 and response.json()["modeUsed"] == "LEXICAL"
-    return response.json()["results"]
+    assert response.status_code == 200, (response.status_code, _sanitize_error_body(response))
+    body = response.json()
+    assert body["modeUsed"] == "LEXICAL"
+    return body["results"]
 
 
 user, other, demo = client(), client(), client(True)
@@ -152,17 +248,18 @@ org_base = f"{ROOT}{col_a_id}"
 org_b_base = f"{ROOT}{col_b_id}"
 org_c_base = f"{ROOT}{col_c_id}"
 
-def upload_to(base_url, name, content, ctype=MD, expected="READY"):
-    r = user.post(base_url + "/materials", files={"file": (name, content, ctype)})
-    assert r.status_code == 202, (r.status_code, r.text[:180])
+def upload_to(base_url, name, content, ctype=MD, expected="READY", http_client=None):
+    cli = http_client or user
+    r = post_upload(cli, base_url + "/materials", (name, content, ctype))
     data = r.json()
-    for _ in range(50):
-        st = user.get(f"{base_url}/materials/{data['materialId']}/versions/{data['versionId']}").json()
-        if st["status"] in ("READY", "FAILED"):
-            assert st["status"] == expected, st
-            return st
-        time.sleep(.2)
-    raise AssertionError("Processamento T-007.2 não concluiu")
+    return poll_version(
+        cli,
+        f"{base_url}/materials/{data['materialId']}/versions/{data['versionId']}",
+        expected=expected,
+        max_polls=50,
+        interval=0.2,
+        check_no_cookie=False,
+    )
 
 m_v1 = upload_to(org_base, "guia-org.md", b"# Titulo\n\nTexto inicial sobre fotossintese.")
 m_v2 = upload_to(org_base, "guia-org.md", b"# Titulo v2\n\nTexto atualizado sobre fotossintese celular.")
@@ -334,24 +431,602 @@ assert any(x["materialId"] == orig3["materialId"] for x in user.get(f"{org_c_bas
 
 # B2: Cota de 49/50 (sucesso) e 50/50 (429 QUOTA_EXCEEDED) com origem multiversão
 q_user = client()
-q_cols = [q_user.post(STUDY + "/collections", json={"name": f"Q{i}"}).json()["collectionId"] for i in range(3)]
+q_cols = [q_user.post(STUDY + "/collections", json={"name": f"Q{i}"}) for i in range(3)]
+assert all(r.status_code == 201 for r in q_cols), [(r.status_code, _sanitize_error_body(r)) for r in q_cols]
+q_cols = [r.json()["collectionId"] for r in q_cols]
 q_src_id = None
 for v in range(49):
-    up = q_user.post(f"{ROOT}{q_cols[0]}/materials", files={"file": ("cota.md", f"# V{v}\nTexto {v}".encode(), MD)})
-    assert up.status_code == 202
+    up = post_upload(q_user, f"{ROOT}{q_cols[0]}/materials", ("cota.md", f"# V{v}\nTexto {v}".encode(), MD))
     d = up.json()
     q_src_id = d["materialId"]
-    for _ in range(50):
-        st = q_user.get(f"{ROOT}{q_cols[0]}/materials/{d['materialId']}/versions/{d['versionId']}").json()
-        if st["status"] == "READY":
-            break
-        time.sleep(.1)
-    else:
-        raise AssertionError("Processamento cota não concluiu")
-assert q_user.post(f"{ROOT}{q_cols[0]}/materials/{q_src_id}/duplicate", json={"targetCollectionId": q_cols[1]}).status_code == 201
+    poll_version(
+        q_user,
+        f"{ROOT}{q_cols[0]}/materials/{d['materialId']}/versions/{d['versionId']}",
+        expected="READY",
+        max_polls=50,
+        interval=0.1,
+    )
+dup_50 = q_user.post(f"{ROOT}{q_cols[0]}/materials/{q_src_id}/duplicate", json={"targetCollectionId": q_cols[1]})
+assert dup_50.status_code == 201, (dup_50.status_code, _sanitize_error_body(dup_50))
 q_over = q_user.post(f"{ROOT}{q_cols[0]}/materials/{q_src_id}/duplicate", json={"targetCollectionId": q_cols[2]})
-assert q_over.status_code == 429 and q_over.json()["code"] == "QUOTA_EXCEEDED"
-print("T-007.2 OK: B2, B3, B4 e I1 validados (rename, duplicate, move, idempotência, conflitos e cotas)")
+assert q_over.status_code == 429 and q_over.json()["code"] == "QUOTA_EXCEEDED", (
+    q_over.status_code,
+    _sanitize_error_body(q_over),
+)
+
+
+def _create_collection(http_client, name):
+    res = http_client.post(STUDY + "/collections", json={"name": name})
+    assert res.status_code == 201, (res.status_code, _sanitize_error_body(res))
+    body = res.json()
+    return body.get("collectionId") or body["id"]
+
+
+def _wait_deleted(db, material_id, label):
+    for _ in range(40):
+        if db.execute("SELECT status FROM materials WHERE id=%s", (material_id,)).fetchone() == ("DELETED",):
+            return
+        time.sleep(0.25)
+    raise AssertionError(f"Exclusão não reconciliada ({label})")
+
+
+def _assert_no_private_leak(res, *secrets):
+    try:
+        body = res.json()
+    except ValueError:
+        body = None
+    if isinstance(body, dict):
+        for field in ("name", "stats", "topTerms", "versionNumber", "originalName"):
+            assert field not in body, f"Campo privado exposto na resposta: {field}"
+    for secret in secrets:
+        assert secret not in res.text, "Conteúdo ou nome privado exposto na resposta"
+
+
+def _assert_idempotency_scrubbed(db, owner_id, idem_key, *secrets):
+    rows = db.execute(
+        "SELECT response_body::text FROM organization_idempotency WHERE owner_id=%s AND idempotency_key=%s",
+        (owner_id, idem_key),
+    ).fetchall()
+    for (raw_body,) in rows:
+        for marker in ("topTerms", "stats", *secrets):
+            assert marker not in raw_body, f"Cache idempotente manteve dado privado: {marker}"
+
+
+# B1/B3: Privacidade na idempotência (rename, move e duplicate) durante DELETING, após DELETED e conflito de payload
+idem_user = client()
+ic_a_id = _create_collection(idem_user, "Idem A")
+ic_b_id = _create_collection(idem_user, "Idem B")
+ic_c_id = _create_collection(idem_user, "Idem C")
+ic_a = f"{ROOT}{ic_a_id}"
+ic_b = f"{ROOT}{ic_b_id}"
+ic_c = f"{ROOT}{ic_c_id}"
+
+# 1) Rename com Idempotency-Key
+m_ren = upload_to(ic_a, "sigilo-ren.md", b"# Sigilo\nConteudo sigilorenamealfa reservado.", http_client=idem_user)
+k_ren = f"ren-{uuid4()}"
+ren_payload = {"name": "sigilo-renomeado.md", "expectedVersionId": m_ren["versionId"], "expectedName": "sigilo-ren.md"}
+ren_ok = idem_user.post(f"{ic_a}/materials/{m_ren['materialId']}/rename", json=ren_payload, headers={"Idempotency-Key": k_ren})
+assert ren_ok.status_code == 200 and ren_ok.json()["name"] == "sigilo-renomeado.md", (
+    ren_ok.status_code,
+    _sanitize_error_body(ren_ok),
+)
+ren_div = idem_user.post(
+    f"{ic_a}/materials/{m_ren['materialId']}/rename",
+    json={"name": "outro-nome.md"},
+    headers={"Idempotency-Key": k_ren},
+)
+assert ren_div.status_code == 409 and ren_div.json()["code"] == "IDEMPOTENCY_CONFLICT"
+
+with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as db:
+    idem_owner_id = db.execute("SELECT owner_id FROM materials WHERE id=%s", (m_ren["materialId"],)).fetchone()[0]
+    del_ren = idem_user.delete(f"{ic_a}/materials/{m_ren['materialId']}")
+    assert del_ren.status_code == 202
+    # Imediatamente após DELETE 202 (DELETING / antes da reconciliação se ainda em curso)
+    ren_deleting = idem_user.post(
+        f"{ic_a}/materials/{m_ren['materialId']}/rename", json=ren_payload, headers={"Idempotency-Key": k_ren}
+    )
+    assert ren_deleting.status_code == 404 and ren_deleting.json()["code"] == "NOT_FOUND"
+    _assert_no_private_leak(ren_deleting, "sigilo-renomeado.md", "sigilorenamealfa")
+    _wait_deleted(db, m_ren["materialId"], "B1/B3 rename")
+    # Após reconciliação (DELETED)
+    ren_deleted = idem_user.post(
+        f"{ic_a}/materials/{m_ren['materialId']}/rename", json=ren_payload, headers={"Idempotency-Key": k_ren}
+    )
+    assert ren_deleted.status_code == 404 and ren_deleted.json()["code"] == "NOT_FOUND"
+    _assert_no_private_leak(ren_deleted, "sigilo-renomeado.md", "sigilorenamealfa")
+    ren_deleted_div = idem_user.post(
+        f"{ic_a}/materials/{m_ren['materialId']}/rename",
+        json={"name": "outro-nome.md"},
+        headers={"Idempotency-Key": k_ren},
+    )
+    assert ren_deleted_div.status_code in (404, 409)
+    _assert_no_private_leak(ren_deleted_div, "sigilo-renomeado.md", "sigilorenamealfa")
+    assert db.execute("SELECT status, name, original_name FROM materials WHERE id=%s", (m_ren["materialId"],)).fetchone() == (
+        "DELETED",
+        None,
+        None,
+    )
+    assert not idem_user.get(f"{ic_a}/library").json()["items"]
+    _assert_idempotency_scrubbed(db, idem_owner_id, k_ren, "sigilo-renomeado.md")
+
+# 2) Move com Idempotency-Key
+m_mov = upload_to(ic_a, "sigilo-mov.md", b"# Sigilo Move\nConteudo sigilomovebeta reservado.", http_client=idem_user)
+k_mov = f"mov-{uuid4()}"
+mov_payload = {"targetCollectionId": ic_b_id, "expectedVersionId": m_mov["versionId"], "expectedName": "sigilo-mov.md"}
+mov_ok = idem_user.post(f"{ic_a}/materials/{m_mov['materialId']}/move", json=mov_payload, headers={"Idempotency-Key": k_mov})
+assert mov_ok.status_code == 200, (mov_ok.status_code, _sanitize_error_body(mov_ok))
+mov_div = idem_user.post(
+    f"{ic_a}/materials/{m_mov['materialId']}/move",
+    json={"targetCollectionId": ic_c_id},
+    headers={"Idempotency-Key": k_mov},
+)
+assert mov_div.status_code == 409 and mov_div.json()["code"] == "IDEMPOTENCY_CONFLICT"
+
+with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as db:
+    assert idem_user.delete(f"{ic_b}/materials/{m_mov['materialId']}").status_code == 202
+    mov_deleting = idem_user.post(
+        f"{ic_a}/materials/{m_mov['materialId']}/move", json=mov_payload, headers={"Idempotency-Key": k_mov}
+    )
+    assert mov_deleting.status_code == 404 and mov_deleting.json()["code"] == "NOT_FOUND"
+    _assert_no_private_leak(mov_deleting, "sigilo-mov.md", "sigilomovebeta")
+    _wait_deleted(db, m_mov["materialId"], "B1/B3 move")
+    mov_deleted = idem_user.post(
+        f"{ic_a}/materials/{m_mov['materialId']}/move", json=mov_payload, headers={"Idempotency-Key": k_mov}
+    )
+    assert mov_deleted.status_code == 404 and mov_deleted.json()["code"] == "NOT_FOUND"
+    _assert_no_private_leak(mov_deleted, "sigilo-mov.md", "sigilomovebeta")
+    mov_deleted_div = idem_user.post(
+        f"{ic_a}/materials/{m_mov['materialId']}/move",
+        json={"targetCollectionId": ic_c_id},
+        headers={"Idempotency-Key": k_mov},
+    )
+    assert mov_deleted_div.status_code in (404, 409)
+    _assert_no_private_leak(mov_deleted_div, "sigilo-mov.md", "sigilomovebeta")
+    assert db.execute("SELECT status, name, original_name FROM materials WHERE id=%s", (m_mov["materialId"],)).fetchone() == (
+        "DELETED",
+        None,
+        None,
+    )
+    assert not idem_user.get(f"{ic_a}/library").json()["items"]
+    assert not idem_user.get(f"{ic_b}/library").json()["items"]
+    _assert_idempotency_scrubbed(db, idem_owner_id, k_mov, "sigilo-mov.md")
+
+# 3) Duplicate com Idempotency-Key (exclusão da cópia e exclusão da origem)
+m_dup = upload_to(ic_a, "sigilo-dup.md", b"# Sigilo Dup\nConteudo sigilodupgama reservado.", http_client=idem_user)
+k_dup = f"dup-{uuid4()}"
+dup_payload = {"targetCollectionId": ic_b_id, "name": "sigilo-dup-copia.md", "expectedVersionId": m_dup["versionId"]}
+dup_ok = idem_user.post(f"{ic_a}/materials/{m_dup['materialId']}/duplicate", json=dup_payload, headers={"Idempotency-Key": k_dup})
+assert dup_ok.status_code == 201, (dup_ok.status_code, _sanitize_error_body(dup_ok))
+dup_copy_id = dup_ok.json()["materialId"]
+dup_div = idem_user.post(
+    f"{ic_a}/materials/{m_dup['materialId']}/duplicate",
+    json={"targetCollectionId": ic_b_id, "name": "sigilo-dup-outra.md"},
+    headers={"Idempotency-Key": k_dup},
+)
+assert dup_div.status_code == 409 and dup_div.json()["code"] == "IDEMPOTENCY_CONFLICT"
+
+with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as db:
+    # Excluir a cópia e repetir chave: sem vazamento e sem recriação na coleção de destino
+    assert idem_user.delete(f"{ic_b}/materials/{dup_copy_id}").status_code == 202
+    dup_copy_deleting = idem_user.post(
+        f"{ic_a}/materials/{m_dup['materialId']}/duplicate", json=dup_payload, headers={"Idempotency-Key": k_dup}
+    )
+    assert dup_copy_deleting.status_code in (404, 409)
+    _assert_no_private_leak(dup_copy_deleting, "sigilo-dup-copia.md", "sigilodupgama")
+    _wait_deleted(db, dup_copy_id, "B1/B3 duplicate copy")
+    dup_copy_deleted = idem_user.post(
+        f"{ic_a}/materials/{m_dup['materialId']}/duplicate", json=dup_payload, headers={"Idempotency-Key": k_dup}
+    )
+    assert dup_copy_deleted.status_code in (404, 409)
+    _assert_no_private_leak(dup_copy_deleted, "sigilo-dup-copia.md", "sigilodupgama")
+    assert not idem_user.get(f"{ic_b}/library").json()["items"]
+
+    # Excluir a própria origem e repetir chave durante DELETING e após DELETED -> 404 estrito
+    k_dup_src = f"dupsrc-{uuid4()}"
+    dup_src_payload = {"targetCollectionId": ic_c_id, "name": "sigilo-dup-c.md"}
+    dup_c_ok = idem_user.post(
+        f"{ic_a}/materials/{m_dup['materialId']}/duplicate",
+        json=dup_src_payload,
+        headers={"Idempotency-Key": k_dup_src},
+    )
+    assert dup_c_ok.status_code == 201
+    dup_c_id = dup_c_ok.json()["materialId"]
+    assert idem_user.delete(f"{ic_a}/materials/{m_dup['materialId']}").status_code == 202
+    dup_src_deleting = idem_user.post(
+        f"{ic_a}/materials/{m_dup['materialId']}/duplicate", json=dup_src_payload, headers={"Idempotency-Key": k_dup_src}
+    )
+    assert dup_src_deleting.status_code == 404 and dup_src_deleting.json()["code"] == "NOT_FOUND"
+    _assert_no_private_leak(dup_src_deleting, "sigilo-dup-c.md", "sigilodupgama")
+    _wait_deleted(db, m_dup["materialId"], "B1/B3 duplicate source")
+    dup_src_deleted = idem_user.post(
+        f"{ic_a}/materials/{m_dup['materialId']}/duplicate", json=dup_src_payload, headers={"Idempotency-Key": k_dup_src}
+    )
+    assert dup_src_deleted.status_code == 404 and dup_src_deleted.json()["code"] == "NOT_FOUND"
+    _assert_no_private_leak(dup_src_deleted, "sigilo-dup-c.md", "sigilodupgama")
+    assert len(idem_user.get(f"{ic_c}/library").json()["items"]) == 1
+    _assert_idempotency_scrubbed(db, idem_owner_id, k_dup_src, "sigilo-dup-c.md")
+    assert idem_user.delete(f"{ic_c}/materials/{dup_c_id}").status_code == 202
+    _wait_deleted(db, dup_c_id, "B1/B3 duplicate cleanup")
+
+
+# B2/B3: Barreira real no PostgreSQL entre sweep_files e promoção de legado com chunk_index IS NULL
+def _contains_vid(params, vid_str, vid_uuid):
+    if params is None:
+        return False
+    if isinstance(params, (list, tuple, set)):
+        return any(_contains_vid(item, vid_str, vid_uuid) for item in params)
+    if isinstance(params, dict):
+        return any(_contains_vid(val, vid_str, vid_uuid) for val in params.values())
+    return params == vid_str or params == vid_uuid
+
+
+class _BarrierCursor:
+    def __init__(self, cur, hook):
+        self._cur = cur
+        self._hook = hook
+
+    def __enter__(self):
+        self._cur.__enter__()
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return self._cur.__exit__(exc_type, exc, tb)
+
+    def execute(self, sql, params=None):
+        self._hook(sql, params)
+        return self._cur.execute(sql, params)
+
+    def executemany(self, sql, params_seq):
+        return self._cur.executemany(sql, params_seq)
+
+    def __getattr__(self, name):
+        return getattr(self._cur, name)
+
+
+class _BarrierConn:
+    def __init__(self, conn, vid_uuid, start_barrier, dup_done):
+        self._conn = conn
+        self._vid_uuid = vid_uuid
+        self._vid_str = str(vid_uuid)
+        self._start_barrier = start_barrier
+        self._dup_done = dup_done
+        self._lock = threading.Lock()
+        self.hits = 0
+        self.synced = False
+
+    def _on_query(self, sql, params):
+        if _contains_vid(params, self._vid_str, self._vid_uuid):
+            with self._lock:
+                self.hits += 1
+                hit_no = self.hits
+                first_sync = not self.synced and hit_no == 1
+                if first_sync:
+                    self.synced = True
+            if first_sync:
+                self._start_barrier.wait()
+            elif hit_no == 2:
+                # Aguarda de forma limitada a duplicação concorrente para não travar caso sweep_files detenha lock no BD.
+                self._dup_done.wait(timeout=0.35)
+
+    def execute(self, sql, params=None):
+        self._on_query(sql, params)
+        return self._conn.execute(sql, params)
+
+    def cursor(self, **kwargs):
+        return _BarrierCursor(self._conn.cursor(**kwargs), self._on_query)
+
+    def transaction(self, *args, **kwargs):
+        return self._conn.transaction(*args, **kwargs)
+
+    def __getattr__(self, name):
+        return getattr(self._conn, name)
+
+
+leg_user = client()
+leg_col_a_id = _create_collection(leg_user, "Legado A")
+leg_col_b_id = _create_collection(leg_user, "Legado B")
+leg_col_a = f"{ROOT}{leg_col_a_id}"
+leg_col_b = f"{ROOT}{leg_col_b_id}"
+
+seed_mat = upload_to(leg_col_a, "seed-owner.md", b"# Seed\nDescoberta de owner.", http_client=leg_user)
+with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as db:
+    leg_owner_id = db.execute("SELECT owner_id FROM materials WHERE id=%s", (seed_mat["materialId"],)).fetchone()[0]
+assert leg_user.delete(f"{leg_col_a}/materials/{seed_mat['materialId']}").status_code == 202
+with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as db:
+    _wait_deleted(db, seed_mat["materialId"], "seed owner")
+
+legacy_bytes = b"# Legado\n\nConteudo legado exclusivo para concorrencia e reparo."
+legacy_hash = hashlib.sha256(legacy_bytes).hexdigest()
+legacy_extracted = extract(legacy_bytes, "MARKDOWN")
+legacy_mid = uuid4()
+legacy_vid = uuid4()
+(storage_dir / str(legacy_vid)).write_bytes(legacy_bytes)
+
+with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as db:
+    with db.transaction():
+        db.execute(
+            """
+            INSERT INTO materials(id, collection_id, owner_id, status, name, original_name, current_version_id)
+            VALUES (%s, %s, %s, 'READY', 'legado.md', 'legado.md', %s)
+            """,
+            (legacy_mid, UUID(leg_col_a_id), leg_owner_id, legacy_vid),
+        )
+        db.execute(
+            """
+            INSERT INTO material_versions(
+                id, material_id, content_id, content_hash, status, media_type,
+                version_number, word_count, chunk_count, top_terms, reconcile_retry_at
+            )
+            VALUES (%s, %s, NULL, %s, 'READY', 'text/markdown', 1, %s, %s, %s, now() + interval '10 minutes')
+            """,
+            (
+                legacy_vid,
+                legacy_mid,
+                legacy_hash,
+                legacy_extracted["wordCount"],
+                legacy_extracted["chunkCount"],
+                legacy_extracted["topTerms"],
+            ),
+        )
+        for loc, chunk_text in legacy_extracted["chunks"]:
+            db.execute(
+                """
+                INSERT INTO chunks(id, version_id, content_id, chunk_index, page_or_section, content)
+                VALUES (%s, %s, NULL, NULL, %s, %s)
+                """,
+                (uuid4(), legacy_vid, str(next(iter(loc.values()))), chunk_text),
+            )
+
+start_barrier = threading.Barrier(2, timeout=10)
+dup_done = threading.Event()
+sweep_errors = []
+dup_results = []
+
+
+def _run_sweep_with_barrier():
+    with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as sweep_db:
+        proxy = _BarrierConn(sweep_db, legacy_vid, start_barrier, dup_done)
+        try:
+            sweep_files(proxy, storage_dir)
+        except BaseException as exc:
+            sweep_errors.append(exc)
+        finally:
+            if not proxy.synced:
+                start_barrier.abort()
+
+
+def _run_duplicate_with_barrier():
+    try:
+        start_barrier.wait()
+        res = leg_user.post(
+            f"{leg_col_a}/materials/{legacy_mid}/duplicate",
+            json={"targetCollectionId": leg_col_b_id, "name": "legado-copia.md"},
+        )
+        dup_results.append(res)
+    except BaseException as exc:
+        dup_results.append(exc)
+    finally:
+        dup_done.set()
+
+
+t_sweep = threading.Thread(target=_run_sweep_with_barrier, daemon=True)
+t_dup = threading.Thread(target=_run_duplicate_with_barrier, daemon=True)
+t_sweep.start()
+t_dup.start()
+t_sweep.join(timeout=15)
+t_dup.join(timeout=15)
+assert not sweep_errors, f"Erro em sweep_files concorrente: {sweep_errors!r}"
+assert len(dup_results) == 1 and not isinstance(dup_results[0], BaseException), f"Erro em duplicate concorrente: {dup_results!r}"
+leg_dup_res = dup_results[0]
+assert leg_dup_res.status_code == 201, (leg_dup_res.status_code, _sanitize_error_body(leg_dup_res))
+leg_copy = leg_dup_res.json()
+
+assert (storage_dir / str(legacy_vid)).is_file(), "Arquivo legado foi removido indevidamente por sweep_files"
+orig_dl = leg_user.get(f"{leg_col_a}/materials/{legacy_mid}/versions/{legacy_vid}/file?disposition=attachment")
+assert orig_dl.status_code == 200 and orig_dl.content == legacy_bytes, orig_dl.status_code
+copy_dl = leg_user.get(f"{leg_col_b}/materials/{leg_copy['materialId']}/versions/{leg_copy['versionId']}/file?disposition=attachment")
+assert copy_dl.status_code == 200 and copy_dl.content == legacy_bytes, copy_dl.status_code
+
+orig_hits = leg_user.post(f"{leg_col_a}/search", json={"query": "exclusivo", "mode": "LEXICAL"})
+assert orig_hits.status_code == 200 and any(h["source"]["materialId"] == str(legacy_mid) for h in orig_hits.json()["results"])
+copy_hits = leg_user.post(f"{leg_col_b}/search", json={"query": "exclusivo", "mode": "LEXICAL"})
+assert copy_hits.status_code == 200 and any(h["source"]["materialId"] == leg_copy["materialId"] for h in copy_hits.json()["results"])
+
+# Worker deve reparar chunk_index IS NULL mesmo após a promoção do legado para material_contents
+with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as db:
+    promoted_cid = db.execute("SELECT content_id FROM material_versions WHERE id=%s", (legacy_vid,)).fetchone()[0]
+    assert promoted_cid is not None
+    db.execute("UPDATE material_versions SET reconcile_retry_at=NULL WHERE id=%s", (legacy_vid,))
+    for _ in range(60):
+        null_idx = db.execute(
+            "SELECT count(*) FROM chunks WHERE content_id=%s AND chunk_index IS NULL",
+            (promoted_cid,),
+        ).fetchone()[0]
+        if null_idx == 0:
+            break
+        time.sleep(0.25)
+    else:
+        raise AssertionError("Worker não reparou chunk_index IS NULL após promoção do legado")
+    repaired_idx = db.execute(
+        "SELECT chunk_index FROM chunks WHERE content_id=%s ORDER BY chunk_index",
+        (promoted_cid,),
+    ).fetchall()
+    assert [r[0] for r in repaired_idx] == list(range(len(legacy_extracted["chunks"])))
+    sweep_files(db, storage_dir)
+    assert (storage_dir / str(legacy_vid)).is_file()
+
+assert leg_user.get(f"{leg_col_a}/materials/{legacy_mid}/versions/{legacy_vid}/chunks").status_code == 200
+assert leg_user.get(f"{leg_col_b}/materials/{leg_copy['materialId']}/versions/{leg_copy['versionId']}/chunks").status_code == 200
+
+assert leg_user.delete(f"{leg_col_a}/materials/{legacy_mid}").status_code == 202
+with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as db:
+    _wait_deleted(db, legacy_mid, "legado original")
+    assert db.execute("SELECT 1 FROM material_contents WHERE id=%s", (promoted_cid,)).fetchone()
+assert (storage_dir / str(legacy_vid)).is_file()
+assert leg_user.get(f"{leg_col_b}/materials/{leg_copy['materialId']}/versions/{leg_copy['versionId']}/file").content == legacy_bytes
+
+assert leg_user.delete(f"{leg_col_b}/materials/{leg_copy['materialId']}").status_code == 202
+with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as db:
+    _wait_deleted(db, leg_copy["materialId"], "legado cópia")
+    assert not db.execute("SELECT 1 FROM material_contents WHERE id=%s", (promoted_cid,)).fetchone()
+    assert db.execute("SELECT count(*) FROM chunks WHERE content_id=%s", (promoted_cid,)).fetchone()[0] == 0
+assert not (storage_dir / str(legacy_vid)).exists()
+
+
+# B2/B3: Cota de 10 materiais ativos no mesmo proprietário -> 11º retorna 429 QUOTA_EXCEEDED
+q10_user = client()
+q10_col_a_id = _create_collection(q10_user, "Cota10 A")
+q10_col_b_id = _create_collection(q10_user, "Cota10 B")
+q10_col_a = f"{ROOT}{q10_col_a_id}"
+q10_col_b = f"{ROOT}{q10_col_b_id}"
+q10_mats = [
+    upload_to(q10_col_a, f"ativo-{idx}.md", f"# Ativo {idx}\nConteudo ativo {idx}.".encode(), http_client=q10_user)
+    for idx in range(10)
+]
+with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as db:
+    q10_owner_id = db.execute("SELECT owner_id FROM materials WHERE id=%s", (q10_mats[0]["materialId"],)).fetchone()[0]
+    assert db.execute(
+        "SELECT count(*) FROM materials WHERE owner_id=%s AND status NOT IN ('DELETED','FAILED')",
+        (q10_owner_id,),
+    ).fetchone()[0] == 10
+
+q11_up = q10_user.post(
+    f"{q10_col_b}/materials",
+    files={"file": ("onze.md", b"# Onze\nExcede cota de dez.", MD)},
+)
+assert q11_up.status_code == 429 and q11_up.json()["code"] == "QUOTA_EXCEEDED", (
+    q11_up.status_code,
+    _sanitize_error_body(q11_up),
+)
+assert int(q11_up.headers["Retry-After"]) > 0 and "set-cookie" not in q11_up.headers
+
+q11_dup = q10_user.post(
+    f"{q10_col_a}/materials/{q10_mats[0]['materialId']}/duplicate",
+    json={"targetCollectionId": q10_col_b_id},
+)
+assert q11_dup.status_code == 429 and q11_dup.json()["code"] == "QUOTA_EXCEEDED", (
+    q11_dup.status_code,
+    _sanitize_error_body(q11_dup),
+)
+assert int(q11_dup.headers["Retry-After"]) > 0 and "set-cookie" not in q11_dup.headers
+with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as db:
+    assert db.execute(
+        "SELECT count(*) FROM materials WHERE owner_id=%s AND status NOT IN ('DELETED','FAILED')",
+        (q10_owner_id,),
+    ).fetchone()[0] == 10
+
+
+# Migração incremental: 001..004 -> 005 de cd1f184 -> PgKnowledgeStore.apply_migrations() aplicando 006
+mig_006_path = MIGRATIONS / "006_content_identity_and_idempotency.sql"
+assert mig_006_path.is_file(), f"Migração ausente: {mig_006_path}"
+tmp_schema = f"test_mig_{uuid4().hex[:12]}"
+parsed_db = urllib.parse.urlsplit(os.environ["DATABASE_URL"])
+query_items = urllib.parse.parse_qsl(parsed_db.query, keep_blank_values=True)
+query_items.append(("options", f"-csearch_path={tmp_schema},public"))
+tmp_db_url = urllib.parse.urlunsplit(parsed_db._replace(query=urllib.parse.urlencode(query_items)))
+
+with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as admin_db:
+    admin_db.execute(f"CREATE SCHEMA {tmp_schema}")
+
+try:
+    pre_mid = uuid4()
+    pre_vid = uuid4()
+    pre_cid = uuid4()
+    pre_owner = uuid4()
+    pre_col = uuid4()
+    pre_hash = hashlib.sha256(b"# Pre006\nTexto preservado.").hexdigest()
+
+    with psycopg.connect(tmp_db_url) as mig_conn:
+        assert mig_conn.execute("SELECT current_schema()").fetchone()[0] == tmp_schema
+        mig_conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS schema_migrations (
+                id text PRIMARY KEY,
+                applied_at timestamptz NOT NULL DEFAULT now()
+            )
+            """
+        )
+        for fname in (
+            "001_init.sql",
+            "002_materials.sql",
+            "003_reading_ux.sql",
+            "004_reconcile_isolation.sql",
+        ):
+            mig_conn.execute((MIGRATIONS / fname).read_text(encoding="utf-8"))
+            mig_conn.execute("INSERT INTO schema_migrations(id) VALUES (%s)", (fname,))
+        mig_conn.execute(CD1F184_005_SQL)
+        mig_conn.execute("INSERT INTO schema_migrations(id) VALUES (%s)", ("005_material_organization.sql",))
+
+        mig_conn.execute(
+            """
+            INSERT INTO materials(id, collection_id, owner_id, status, name, original_name, current_version_id)
+            VALUES (%s, %s, %s, 'READY', 'Pre006.md', 'Pre006.md', %s)
+            """,
+            (pre_mid, pre_col, pre_owner, pre_vid),
+        )
+        mig_conn.execute(
+            """
+            INSERT INTO material_versions(
+                id, material_id, content_hash, status, media_type, version_number, word_count, chunk_count
+            )
+            VALUES (%s, %s, %s, 'READY', 'text/markdown', 1, 3, 1)
+            """,
+            (pre_vid, pre_mid, pre_hash),
+        )
+        mig_conn.execute(
+            """
+            INSERT INTO chunks(id, version_id, chunk_index, page_or_section, content)
+            VALUES (%s, %s, 0, 'Pre006', 'Texto preservado na migracao 006.')
+            """,
+            (pre_cid, pre_vid),
+        )
+
+    tmp_store = PgKnowledgeStore(tmp_db_url)
+    tmp_store.apply_migrations()
+    tmp_store.apply_migrations()
+
+    with psycopg.connect(tmp_db_url, autocommit=True) as check_conn:
+        applied_ids = {row[0] for row in check_conn.execute("SELECT id FROM schema_migrations").fetchall()}
+        assert "006_content_identity_and_idempotency.sql" in applied_ids
+        tables = {
+            row[0]
+            for row in check_conn.execute(
+                "SELECT table_name FROM information_schema.tables WHERE table_schema=%s",
+                (tmp_schema,),
+            ).fetchall()
+        }
+        assert {"material_contents", "organization_idempotency"}.issubset(tables), tables
+        ver_cols = {
+            row[0]
+            for row in check_conn.execute(
+                "SELECT column_name FROM information_schema.columns WHERE table_schema=%s AND table_name='material_versions'",
+                (tmp_schema,),
+            ).fetchall()
+        }
+        chunk_cols = {
+            row[0]
+            for row in check_conn.execute(
+                "SELECT column_name FROM information_schema.columns WHERE table_schema=%s AND table_name='chunks'",
+                (tmp_schema,),
+            ).fetchall()
+        }
+        assert "content_id" in ver_cols and "content_id" in chunk_cols
+        assert check_conn.execute(
+            "SELECT name, original_name, status FROM materials WHERE id=%s",
+            (pre_mid,),
+        ).fetchone() == ("Pre006.md", "Pre006.md", "READY")
+        assert check_conn.execute(
+            "SELECT content FROM chunks WHERE id=%s",
+            (pre_cid,),
+        ).fetchone() == ("Texto preservado na migracao 006.",)
+        assert check_conn.execute(
+            "SELECT name FROM materials WHERE name='Como estudar.md'",
+        ).fetchone() == ("Como estudar.md",)
+finally:
+    with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as admin_db:
+        admin_db.execute(f"DROP SCHEMA IF EXISTS {tmp_schema} CASCADE")
+
+print("T-007.2 OK: B1/B3 privacidade, B2/B3 barreira + reparo, cotas 10/50 e migração incremental 005->006 validados")
 
 assert user.delete(STUDY + "/session").status_code == 204
 assert user.get(materials).status_code == 401

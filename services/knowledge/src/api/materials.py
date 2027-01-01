@@ -249,7 +249,14 @@ class Materials:
                 raise Missing
             expires = confirm()
             if row["status"] != "DELETING":
-                conn.execute("UPDATE materials SET status='DELETING' WHERE id=%s", (material_id,))
+                conn.execute("""
+                    WITH updated AS (
+                        UPDATE materials SET status='DELETING' WHERE id=%s
+                    )
+                    UPDATE organization_idempotency
+                    SET response_body='{}'::jsonb
+                    WHERE owner_id=%s AND (source_material_id=%s OR target_material_id=%s)
+                """, (material_id, self.owner_id, material_id, material_id))
             return expires
 
     def search(self, query: str) -> list[dict]:
@@ -441,12 +448,19 @@ class Materials:
             return {"target": target_hit, "before": before_hits, "after": after_hits}
 
     def _lookup_idempotency(
-        self, conn, operation: str, idempotency_key: str | None, req_hash: str
+        self,
+        conn,
+        operation: str,
+        idempotency_key: str | None,
+        req_hash: str,
+        *,
+        expected_source_collections: tuple[uuid.UUID, ...],
+        expected_target_collections: tuple[uuid.UUID, ...],
     ) -> dict | None:
         if idempotency_key is None:
             return None
         row = conn.execute("""
-            SELECT request_hash, response_body
+            SELECT request_hash, response_body, source_material_id, target_material_id
             FROM organization_idempotency
             WHERE owner_id=%s AND operation=%s AND idempotency_key=%s
         """, (self.owner_id, operation, idempotency_key)).fetchone()
@@ -454,7 +468,38 @@ class Materials:
             return None
         if row["request_hash"] != req_hash:
             raise IdempotencyConflict("Chave de idempotência reutilizada com parâmetros diferentes.")
-        return row["response_body"]
+        body = row["response_body"]
+        src_id = row.get("source_material_id")
+        dst_id = row.get("target_material_id")
+        if not body or not isinstance(body, dict) or not src_id or not dst_id:
+            raise Missing
+        if dst_id == src_id:
+            active = conn.execute("""
+                SELECT 1 FROM materials
+                WHERE id=%s AND owner_id=%s AND collection_id = ANY(%s)
+                  AND status NOT IN ('DELETING','DELETED')
+                FOR SHARE
+            """, (dst_id, self.owner_id, list(expected_target_collections))).fetchone()
+            if not active:
+                raise Missing
+        else:
+            src_active = conn.execute("""
+                SELECT 1 FROM materials
+                WHERE id=%s AND owner_id=%s AND collection_id = ANY(%s)
+                  AND status NOT IN ('DELETING','DELETED')
+                FOR SHARE
+            """, (src_id, self.owner_id, list(expected_source_collections))).fetchone()
+            if not src_active:
+                raise Missing
+            dst_active = conn.execute("""
+                SELECT 1 FROM materials
+                WHERE id=%s AND owner_id=%s AND collection_id = ANY(%s)
+                  AND status NOT IN ('DELETING','DELETED')
+                FOR SHARE
+            """, (dst_id, self.owner_id, list(expected_target_collections))).fetchone()
+            if not dst_active:
+                raise Missing
+        return body
 
     def _save_idempotency(
         self,
@@ -464,15 +509,28 @@ class Materials:
         req_hash: str,
         status_code: int,
         response_body: dict,
+        *,
+        source_material_id: uuid.UUID,
+        target_material_id: uuid.UUID,
     ) -> None:
         if idempotency_key is None:
             return
         conn.execute("""
             INSERT INTO organization_idempotency(
-                owner_id, operation, idempotency_key, request_hash, status_code, response_body
+                owner_id, operation, idempotency_key, request_hash, status_code, response_body,
+                source_material_id, target_material_id
             )
-            VALUES (%s, %s, %s, %s, %s, %s)
-        """, (self.owner_id, operation, idempotency_key, req_hash, status_code, Jsonb(response_body)))
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+        """, (
+            self.owner_id,
+            operation,
+            idempotency_key,
+            req_hash,
+            status_code,
+            Jsonb(response_body),
+            source_material_id,
+            target_material_id,
+        ))
 
     def rename(
         self,
@@ -495,23 +553,36 @@ class Materials:
             },
         )
         with self.connect() as conn:
-            cached = self._lookup_idempotency(conn, "rename", idempotency_key, req_hash)
-            if cached is not None:
-                return cached, confirm()
-            found = conn.execute("""
-                SELECT v.media_type
-                FROM materials m
-                LEFT JOIN material_versions v ON v.id=m.current_version_id
-                WHERE m.collection_id=%s AND m.owner_id=%s AND m.id=%s
-                  AND m.status NOT IN ('DELETING','DELETED')
-            """, (*self.scope, material_id)).fetchone()
-            if not found:
-                raise Missing
-            validate_extension_for_media_type(new_name, found.get("media_type"))
+            cached = self._lookup_idempotency(
+                conn,
+                "rename",
+                idempotency_key,
+                req_hash,
+                expected_source_collections=(self.collection_id,),
+                expected_target_collections=(self.collection_id,),
+            )
+            if cached is None:
+                found = conn.execute("""
+                    SELECT v.media_type
+                    FROM materials m
+                    LEFT JOIN material_versions v ON v.id=m.current_version_id
+                    WHERE m.collection_id=%s AND m.owner_id=%s AND m.id=%s
+                      AND m.status NOT IN ('DELETING','DELETED')
+                """, (*self.scope, material_id)).fetchone()
+                if not found:
+                    raise Missing
+                validate_extension_for_media_type(new_name, found.get("media_type"))
         expires = confirm()
         with self.connect() as conn:
             conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (str(self.owner_id),))
-            cached = self._lookup_idempotency(conn, "rename", idempotency_key, req_hash)
+            cached = self._lookup_idempotency(
+                conn,
+                "rename",
+                idempotency_key,
+                req_hash,
+                expected_source_collections=(self.collection_id,),
+                expected_target_collections=(self.collection_id,),
+            )
             if cached is not None:
                 return cached, expires
             mat = conn.execute("""
@@ -538,7 +609,16 @@ class Materials:
             row = conn.execute(_VERSIONS + " AND m.id=%s AND v.id=m.current_version_id",
                                (*self.scope, material_id)).fetchone()
             item = library_item(row)
-            self._save_idempotency(conn, "rename", idempotency_key, req_hash, 200, item)
+            self._save_idempotency(
+                conn,
+                "rename",
+                idempotency_key,
+                req_hash,
+                200,
+                item,
+                source_material_id=material_id,
+                target_material_id=material_id,
+            )
             return item, expires
 
     def move(
@@ -564,27 +644,40 @@ class Materials:
             },
         )
         with self.connect() as conn:
-            cached = self._lookup_idempotency(conn, "move", idempotency_key, req_hash)
-            if cached is not None:
-                return cached, confirm()
-            mat = conn.execute("""
-                SELECT status FROM materials
-                WHERE collection_id=%s AND owner_id=%s AND id=%s
-                  AND status NOT IN ('DELETING','DELETED')
-            """, (*self.scope, material_id)).fetchone()
-            if not mat:
-                raise Missing
-            in_flight = conn.execute("""
-                SELECT 1 FROM material_versions
-                WHERE material_id=%s AND status IN ('PENDING','PROCESSING')
-                LIMIT 1
-            """, (material_id,)).fetchone()
-            if mat["status"] in ("PENDING", "PROCESSING") or in_flight:
-                raise NotReady
+            cached = self._lookup_idempotency(
+                conn,
+                "move",
+                idempotency_key,
+                req_hash,
+                expected_source_collections=(self.collection_id,),
+                expected_target_collections=(target_collection_id,),
+            )
+            if cached is None:
+                mat = conn.execute("""
+                    SELECT status FROM materials
+                    WHERE collection_id=%s AND owner_id=%s AND id=%s
+                      AND status NOT IN ('DELETING','DELETED')
+                """, (*self.scope, material_id)).fetchone()
+                if not mat:
+                    raise Missing
+                in_flight = conn.execute("""
+                    SELECT 1 FROM material_versions
+                    WHERE material_id=%s AND status IN ('PENDING','PROCESSING')
+                    LIMIT 1
+                """, (material_id,)).fetchone()
+                if mat["status"] in ("PENDING", "PROCESSING") or in_flight:
+                    raise NotReady
         expires = confirm()
         with self.connect() as conn:
             conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (str(self.owner_id),))
-            cached = self._lookup_idempotency(conn, "move", idempotency_key, req_hash)
+            cached = self._lookup_idempotency(
+                conn,
+                "move",
+                idempotency_key,
+                req_hash,
+                expected_source_collections=(self.collection_id,),
+                expected_target_collections=(target_collection_id,),
+            )
             if cached is not None:
                 return cached, expires
             mat = conn.execute("""
@@ -637,7 +730,16 @@ class Materials:
             row = conn.execute(_VERSIONS + " AND m.id=%s AND v.id=m.current_version_id",
                                (target_collection_id, self.owner_id, material_id)).fetchone()
             item = library_item(row)
-            self._save_idempotency(conn, "move", idempotency_key, req_hash, 200, item)
+            self._save_idempotency(
+                conn,
+                "move",
+                idempotency_key,
+                req_hash,
+                200,
+                item,
+                source_material_id=material_id,
+                target_material_id=material_id,
+            )
             return item, expires
 
     def duplicate(
@@ -665,26 +767,39 @@ class Materials:
             },
         )
         with self.connect() as conn:
-            cached = self._lookup_idempotency(conn, "duplicate", idempotency_key, req_hash)
-            if cached is not None:
-                return cached, confirm()
-            mat = conn.execute("""
-                SELECT m.id, m.status, v.status AS version_status, v.media_type
-                FROM materials m
-                LEFT JOIN material_versions v ON v.id=m.current_version_id AND v.material_id=m.id
-                WHERE m.collection_id=%s AND m.owner_id=%s AND m.id=%s
-                  AND m.status NOT IN ('DELETING','DELETED')
-            """, (*self.scope, material_id)).fetchone()
-            if not mat:
-                raise Missing
-            if mat["status"] != "READY" or mat.get("version_status") != "READY":
-                raise NotReady
-            if custom_name is not None:
-                validate_extension_for_media_type(custom_name, mat.get("media_type"))
+            cached = self._lookup_idempotency(
+                conn,
+                "duplicate",
+                idempotency_key,
+                req_hash,
+                expected_source_collections=(self.collection_id,),
+                expected_target_collections=(target_collection_id,),
+            )
+            if cached is None:
+                mat = conn.execute("""
+                    SELECT m.id, m.status, v.status AS version_status, v.media_type
+                    FROM materials m
+                    LEFT JOIN material_versions v ON v.id=m.current_version_id AND v.material_id=m.id
+                    WHERE m.collection_id=%s AND m.owner_id=%s AND m.id=%s
+                      AND m.status NOT IN ('DELETING','DELETED')
+                """, (*self.scope, material_id)).fetchone()
+                if not mat:
+                    raise Missing
+                if mat["status"] != "READY" or mat.get("version_status") != "READY":
+                    raise NotReady
+                if custom_name is not None:
+                    validate_extension_for_media_type(custom_name, mat.get("media_type"))
         expires = confirm()
         with self.connect() as conn:
             conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (str(self.owner_id),))
-            cached = self._lookup_idempotency(conn, "duplicate", idempotency_key, req_hash)
+            cached = self._lookup_idempotency(
+                conn,
+                "duplicate",
+                idempotency_key,
+                req_hash,
+                expected_source_collections=(self.collection_id,),
+                expected_target_collections=(target_collection_id,),
+            )
             if cached is not None:
                 return cached, expires
             source = conn.execute("""
@@ -780,7 +895,7 @@ class Materials:
                     list(cur_ver.get("top_terms") or []),
                 ))
                 mc_row = conn.execute("""
-                    SELECT id FROM material_contents
+                    SELECT id, storage_key FROM material_contents
                     WHERE owner_id=%s AND content_hash=%s AND media_type=%s
                     FOR UPDATE
                 """, (self.owner_id, cur_ver["content_hash"], cur_ver["media_type"])).fetchone()
@@ -790,6 +905,16 @@ class Materials:
                         UPDATE chunks SET content_id=%s, version_id=NULL
                         WHERE version_id=%s AND content_id IS NULL
                     """, (content_id, src_ver_id))
+                else:
+                    if mc_row.get("storage_key") is None and storage_key is not None:
+                        conn.execute(
+                            "UPDATE material_contents SET storage_key=%s WHERE id=%s",
+                            (storage_key, content_id),
+                        )
+                    conn.execute(
+                        "DELETE FROM chunks WHERE version_id=%s AND content_id IS NULL",
+                        (src_ver_id,),
+                    )
                 conn.execute("UPDATE material_versions SET content_id=%s WHERE id=%s", (content_id, src_ver_id))
 
             new_material_id = uuid.uuid4()
@@ -823,7 +948,16 @@ class Materials:
             row = conn.execute(_VERSIONS + " AND m.id=%s AND v.id=m.current_version_id",
                                (target_collection_id, self.owner_id, new_material_id)).fetchone()
             item = library_item(row)
-            self._save_idempotency(conn, "duplicate", idempotency_key, req_hash, 201, item)
+            self._save_idempotency(
+                conn,
+                "duplicate",
+                idempotency_key,
+                req_hash,
+                201,
+                item,
+                source_material_id=material_id,
+                target_material_id=new_material_id,
+            )
             return item, expires
 
 

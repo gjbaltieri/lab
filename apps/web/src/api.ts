@@ -249,11 +249,20 @@ export function splitMaterialName(
   return { baseName: trimmed, extension: '' };
 }
 
+function sliceByCodePoints(value: string, maxUnits: number): string {
+  let out = '';
+  for (const ch of value) {
+    if (out.length + ch.length > maxUnits) break;
+    out += ch;
+  }
+  return out;
+}
+
 export function defaultDuplicateName(name: string, mediaType?: LibraryItem['mediaType']): string {
   const { baseName, extension } = splitMaterialName(name, mediaType);
   const base = baseName.trim() || 'material';
   const maxPrefixAndBase = Math.max(1, 255 - extension.length);
-  return `Cópia de ${base}`.slice(0, maxPrefixAndBase) + extension;
+  return sliceByCodePoints(`Cópia de ${base}`, maxPrefixAndBase) + extension;
 }
 
 export function listVersionChunks(

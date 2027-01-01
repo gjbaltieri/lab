@@ -870,33 +870,6 @@ export function Materials({
                     </button>
                     {menuOpen && (
                       <div className="menu-dropdown" role="menu" aria-label={`Ações para ${item.name}`}>
-                        {item.status === 'READY' && (
-                          <>
-                            <button
-                              type="button"
-                              role="menuitem"
-                              className="menu-item"
-                              onClick={() => {
-                                setOpenMenuId('');
-                                setViewer({ item });
-                              }}
-                            >
-                              Abrir
-                            </button>
-                            <button
-                              type="button"
-                              role="menuitem"
-                              className="menu-item"
-                              disabled={downloadingId === item.versionId}
-                              onClick={() => {
-                                setOpenMenuId('');
-                                void handleDownloadItem(item);
-                              }}
-                            >
-                              {downloadingId === item.versionId ? 'Baixando…' : 'Baixar'}
-                            </button>
-                          </>
-                        )}
                         {writable && (
                           <>
                             <button
@@ -925,18 +898,47 @@ export function Materials({
                                 Duplicar
                               </button>
                             )}
+                          </>
+                        )}
+                        {item.status === 'READY' && (
+                          <>
                             <button
                               type="button"
                               role="menuitem"
-                              className="menu-item danger-item"
+                              className="menu-item"
                               onClick={() => {
                                 setOpenMenuId('');
-                                setDeleting(item.materialId);
+                                setViewer({ item });
                               }}
                             >
-                              Excluir
+                              Abrir
+                            </button>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="menu-item"
+                              disabled={downloadingId === item.versionId}
+                              onClick={() => {
+                                setOpenMenuId('');
+                                void handleDownloadItem(item);
+                              }}
+                            >
+                              {downloadingId === item.versionId ? 'Baixando…' : 'Baixar'}
                             </button>
                           </>
+                        )}
+                        {writable && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="menu-item danger-item"
+                            onClick={() => {
+                              setOpenMenuId('');
+                              setDeleting(item.materialId);
+                            }}
+                          >
+                            Excluir
+                          </button>
                         )}
                       </div>
                     )}
@@ -1106,7 +1108,16 @@ export function Materials({
                 <button type="button" className="plain" disabled={modalBusy} onClick={closeOrgModal}>
                   Cancelar
                 </button>
-                <button type="submit" disabled={modalBusy}>
+                <button
+                  type="submit"
+                  disabled={
+                    modalBusy ||
+                    (orgModal.type === 'rename' && !modalNameInput.trim()) ||
+                    ((orgModal.type === 'move' || orgModal.type === 'duplicate') &&
+                      !targetCollectionId &&
+                      (!creatingCollection || !newCollectionName.trim()))
+                  }
+                >
                   {modalBusy
                     ? 'Salvando…'
                     : orgModal.type === 'rename'

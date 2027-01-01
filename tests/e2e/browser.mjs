@@ -153,7 +153,8 @@ try {
   const [v1Label] = result.value;
   if (!v1Label || !v1Label.includes('Versão 1')) throw Error('Versão amigável ausente na versão inicial');
   await check('!/[0-9a-f]{8}-[0-9a-f]{4}-/i.test(document.querySelector(".document")?.textContent || "")', 'sem UUID exposto no card');
-  await selectFile(filename, '# Cerrado\nVegetação adaptada à estiagem.');
+  const v2Markdown = '# Cerrado\nVegetação adaptada à estiagem.';
+  await selectFile(filename, v2Markdown);
   await click('Enviar material');
   await check(`(() => {
     const labels = ${docVersions};
@@ -255,10 +256,47 @@ try {
   await click('Fechar leitor');
   await openMenuFor(renamedName, 'abrir menu para Baixar pelo menu');
   await click('Baixar');
-  await check('!document.querySelector("[role=alert]")', 'download pelo menu sem erro');
+  await check('![...document.querySelectorAll("button")].some(b => b.textContent.includes("Baixando")) && !document.querySelector("[role=alert]")', 'download pelo menu sem erro');
+  const { result: dlCheck, exceptionDetails: dlErr } = await call('Runtime.evaluate', {
+    awaitPromise: true,
+    returnByValue: true,
+    expression: `(async () => {
+      const cols = await fetch('/study/v1/collections', { credentials: 'same-origin' }).then(r => r.json());
+      const col = cols.find(c => c.name === 'Ecologia');
+      const [libRes, matRes] = await Promise.all([
+        fetch('/knowledge/v1/collections/' + col.collectionId + '/library', { credentials: 'same-origin' }),
+        fetch('/knowledge/v1/collections/' + col.collectionId + '/materials', { credentials: 'same-origin' }),
+      ]);
+      if (libRes.status !== 200 || matRes.status !== 200) return { ok: false, reason: 'status', lib: libRes.status, mat: matRes.status };
+      const lib = await libRes.json();
+      const mats = await matRes.json();
+      if (lib.items.some(i => 'originalName' in i) || mats.some(i => 'originalName' in i)) {
+        return { ok: false, reason: 'originalName_exposed' };
+      }
+      const mat = lib.items.find(i => i.name === ${JSON.stringify(renamedName)});
+      if (!mat) return { ok: false, reason: 'material_not_found' };
+      const fileRes = await fetch(
+        '/knowledge/v1/collections/' + col.collectionId + '/materials/' + mat.materialId + '/versions/' + mat.versionId + '/file?disposition=attachment',
+        { credentials: 'same-origin' },
+      );
+      if (fileRes.status !== 200) return { ok: false, reason: 'file_status', status: fileRes.status };
+      const disp = fileRes.headers.get('content-disposition') || '';
+      if (!disp.startsWith('attachment')) return { ok: false, reason: 'disposition', disp };
+      const got = new Uint8Array(await fileRes.arrayBuffer());
+      const expected = new TextEncoder().encode(${JSON.stringify(v2Markdown)});
+      if (got.length !== expected.length || got.some((b, idx) => b !== expected[idx])) {
+        return { ok: false, reason: 'bytes_mismatch', gotLen: got.length, expLen: expected.length };
+      }
+      return { ok: true };
+    })()`,
+  });
+  if (dlErr || !dlCheck.value?.ok) {
+    throw Error('Falha na validação de download/v1 em Ecologia: ' + (dlErr?.text || JSON.stringify(dlCheck.value)));
+  }
   await openMenuFor(renamedName, 'abrir menu para duplicar');
   await click('Duplicar');
   await check('document.querySelector(".modal-note")?.textContent.includes("Versão 1")', 'texto de impacto na cota no modal Duplicar');
+  await check('document.querySelector(".modal-dialog button[type=submit]")?.disabled === true', 'confirmar Duplicar desabilitado sem destino');
   await check(`(() => {
     if (document.querySelector('.inline-create-box')) return true;
     const b = [...document.querySelectorAll('button')].find(x => x.innerText.trim() === '+ Criar nova coleção');
@@ -273,10 +311,12 @@ try {
     input.dispatchEvent(new Event('input', {bubbles: true}));
     return true;
   })()`, 'preencher nome da nova colecao no modal');
+  await check('document.querySelector(".modal-dialog button[type=submit]")?.disabled === false', 'confirmar Duplicar habilitado ao preencher nova colecao');
   await click('Criar e selecionar');
   await click('Cancelar');
   await openMenuFor(renamedName, 'reabrir menu para validar select de Duplicar');
   await click('Duplicar');
+  await check('document.querySelector(".modal-dialog button[type=submit]")?.disabled === true', 'confirmar Duplicar desabilitado com select vazio');
   await check(`(() => {
     const sel = document.querySelector('.modal-dialog select');
     if (!sel) return false;
@@ -293,10 +333,12 @@ try {
     sel.dispatchEvent(new Event('change', {bubbles: true}));
     return true;
   })()`, 'selecionar Colecao Duplicada em Duplicar');
+  await check('document.querySelector(".modal-dialog button[type=submit]")?.disabled === false', 'confirmar Duplicar habilitado ao selecionar colecao');
   await click('Duplicar');
   await visible('Material duplicado para "Coleção Duplicada".');
   await openMenuFor('multi.pdf', 'abrir menu para mover');
   await click('Mover');
+  await check('document.querySelector(".modal-dialog button[type=submit]")?.disabled === true', 'confirmar Mover desabilitado sem destino selecionado');
   await check(`(() => {
     const sel = document.querySelector('.modal-dialog select');
     const opt = [...sel.options].find(o => o.textContent.includes('Coleção Duplicada'));
@@ -305,6 +347,7 @@ try {
     sel.dispatchEvent(new Event('change', {bubbles: true}));
     return true;
   })()`, 'selecionar Colecao Duplicada em Mover');
+  await check('document.querySelector(".modal-dialog button[type=submit]")?.disabled === false', 'confirmar Mover habilitado ao selecionar colecao');
   await click('Mover');
   await visible('Material movido para "Coleção Duplicada".');
   await check(`(() => {
@@ -316,6 +359,29 @@ try {
   const copiedName = `Cópia de ${renamedName}`;
   await visible(copiedName);
   await visible('multi.pdf');
+  const { result: dupSchemaCheck, exceptionDetails: dupSchemaErr } = await call('Runtime.evaluate', {
+    awaitPromise: true,
+    returnByValue: true,
+    expression: `(async () => {
+      const cols = await fetch('/study/v1/collections', { credentials: 'same-origin' }).then(r => r.json());
+      const col = cols.find(c => c.name === 'Coleção Duplicada');
+      const [libRes, matRes] = await Promise.all([
+        fetch('/knowledge/v1/collections/' + col.collectionId + '/library', { credentials: 'same-origin' }),
+        fetch('/knowledge/v1/collections/' + col.collectionId + '/materials', { credentials: 'same-origin' }),
+      ]);
+      if (libRes.status !== 200 || matRes.status !== 200) return { ok: false, reason: 'status', lib: libRes.status, mat: matRes.status };
+      const lib = await libRes.json();
+      const mats = await matRes.json();
+      if (lib.items.length < 2 || mats.length < 2) return { ok: false, reason: 'missing_items' };
+      if (lib.items.some(i => 'originalName' in i) || mats.some(i => 'originalName' in i)) {
+        return { ok: false, reason: 'originalName_exposed' };
+      }
+      return { ok: true };
+    })()`,
+  });
+  if (dupSchemaErr || !dupSchemaCheck.value?.ok) {
+    throw Error('Falha na validação v1 sem originalName em Coleção Duplicada: ' + (dupSchemaErr?.text || JSON.stringify(dupSchemaCheck.value)));
+  }
   // B1: abrir material no leitor, abrir modal Renomear, excluir via fetch DELETE, tentar Salvar nome -> 404 limpa modal, leitor e resultados
   await fill('query', 'estiagem');
   await click('Pesquisar');
