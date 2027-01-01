@@ -702,3 +702,10 @@ Correção estritamente pontual na branch `gemini/t-007-2-organization` partindo
 - **Compose isolado (`gaplab-t007-2-abc`, porta `18167`, limpo com `down -v`):** `tests/e2e/recovery.py`, `tests/e2e/materials.py` (incluindo `T-007.2 OK: cenário A (legado) -> B (upload) -> C (duplicate) validado`) e `node tests/e2e/browser.mjs` (`CT-16 T-007 OK`) passaram integralmente.
 
 Solicitada ao OpenAI Codex uma última reconferência focada exclusivamente nessa falha após a confirmação da CI verde.
+
+
+## 01/01/2027 — T-007.2 — Parecer final independente do Codex (`5b1433c`)
+
+A [reconferência final](reviews/T-007.2-final-review.md) aprovou tecnicamente a implementação `45f6b2d`, depois de reproduzir em PostgreSQL real a preservação dos UUIDs legados no cenário A → B → C, exclusão nas duas ordens, referências e busca, compartilhamento físico e expurgo do último vínculo. O controle negativo com `a6d313f` reproduziu o HTTP 404 anterior; o teste de regressão passou com `45f6b2d`. A [CI 53164345028](https://github.com/gjbaltieri/lab/actions/runs/53164345028) aprovou os cinco jobs. Histórico completo em [parecer inicial](reviews/T-007.2-independent-review.md), [primeira reconferência](reviews/T-007.2-recheck-180f30e.md), [segunda reconferência](reviews/T-007.2-recheck-a6d313f.md) e [parecer final](reviews/T-007.2-final-review.md).
+
+**Situação:** aprovada tecnicamente, aguardando aceite explícito de Gustavo e merge na `main`. **T-008 não iniciada.**

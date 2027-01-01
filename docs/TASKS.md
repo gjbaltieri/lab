@@ -64,7 +64,7 @@ Origem no [parecer de 61add4b](https://github.com/gjbaltieri/lab/blob/61add4b/do
 - Arquivos/escopo permitidos: `contracts/http/v1/knowledge.openapi.json`, `contracts/check_contracts.py`, `services/knowledge/`, `apps/web/`, `tests/e2e/`, `docs/TASKS.md`, `docs/HANDOFF.md`
 - Critérios de aceitação: menu de três pontos verticais (`⋮` / `EllipsisVertical`) no canto superior direito dos cards com abrir, baixar, renomear (sem alterar extensão real), mover, duplicar (exclusivamente versão atual `READY` como `v1` em outra coleção, compartilhando conteúdo imutável) e excluir; criação de coleção nos modais de mover/duplicar; preservação de versões e nome original (`originalName` via metadado aditivo compatível com v1); cotas por proprietário/conta (`10` materiais ativos e `50` versões armazenadas); idempotência persistente (`Idempotency-Key`) e rejeição de conflitos de conteúdo; autorização por coleção/proprietário (`D-010`) e invalidação imediata do leitor em erros de organização (`B1`); testes unitários, PostgreSQL real, navegador Chrome e CI; orçamento R$ 0.
 - Dependências e decisões aprovadas: `T-007.1` (`DONE`), `D-004` a `D-014` e autorização de Gustavo em 31/12/2026.
-- Estado: IN_REVIEW (aguardando revisão independente do OpenAI Codex)
+- Estado: IN_REVIEW (revisão independente aprovada no commit `45f6b2d`; aguardando autorização humana para merge na `main`)
 
 Para revisão documental, entregar recomendações sem alterar os documentos normativos simultaneamente. O coordenador pode consolidar mudanças após aprovação.
 
