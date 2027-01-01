@@ -709,3 +709,8 @@ Solicitada ao OpenAI Codex uma última reconferência focada exclusivamente ness
 A [reconferência final](reviews/T-007.2-final-review.md) aprovou tecnicamente a implementação `45f6b2d`, depois de reproduzir em PostgreSQL real a preservação dos UUIDs legados no cenário A → B → C, exclusão nas duas ordens, referências e busca, compartilhamento físico e expurgo do último vínculo. O controle negativo com `a6d313f` reproduziu o HTTP 404 anterior; o teste de regressão passou com `45f6b2d`. A [CI 53164345028](https://github.com/gjbaltieri/lab/actions/runs/53164345028) aprovou os cinco jobs. Histórico completo em [parecer inicial](reviews/T-007.2-independent-review.md), [primeira reconferência](reviews/T-007.2-recheck-180f30e.md), [segunda reconferência](reviews/T-007.2-recheck-a6d313f.md) e [parecer final](reviews/T-007.2-final-review.md).
 
 **Situação:** aprovada tecnicamente, aguardando aceite explícito de Gustavo e merge na `main`. **T-008 não iniciada.**
+
+
+## 01/01/2027 — T-007.2 — Aceite humano e integração na main
+
+Gustavo autorizou expressamente a integração do [PR #1](https://github.com/gjbaltieri/lab/pull/1) em `main`. O GitHub confirmou o merge `6a4bc0e6bc4a8393cc4dd8b631edd0ace76cce08`, com revisão final independente aprovada em `45f6b2d` e todos os cinco checks da [CI do PR 53173380350](https://github.com/gjbaltieri/lab/actions/runs/53173380350) aprovados. **T-007.2: DONE. T-008: TODO, não iniciada.**
