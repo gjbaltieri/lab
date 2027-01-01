@@ -635,3 +635,9 @@ Passaram os E2E HTTP e Chrome e os [cinco jobs da CI](https://github.com/gjbalti
 **Pedir ajustes em `180f30eea3971890af69c98e0df3a1e9c13e112e`.** A [reconferência](reviews/T-007.2-recheck-180f30e.md) complementa o [parecer anterior](reviews/T-007.2-independent-review.md). O fluxo visual após 404, a cópia exclusiva da atual READY, a concorrência entre duplicações e o expurgo normal nas duas ordens passaram localmente. Dois bloqueantes foram reproduzidos em PostgreSQL. Após o expurgo, repetir a renomeação com a mesma chave devolveu nome e termos privados. Ao intercalar a promoção de um legado com a limpeza periódica, o arquivo foi apagado com dois vínculos ativos e ambos os downloads retornaram 404.
 
 A [CI do commit](https://github.com/gjbaltieri/lab/actions/runs/53092242827) teve 4/5 aprovações. O integration-compose falhou na leitura de status durante a preparação da cota em materials.py:346. Os E2E locais de materiais e Chrome passaram. Restaurar os cenários de teste indicados no parecer e solicitar nova reconferência. Manter IN_REVIEW, sem merge ou início da T-008.
+
+## 01/01/2027 — T-007.2 — Aprovação técnica do Codex
+
+O [parecer de a6d313f](reviews/T-007.2-recheck-a6d313f.md) registrou a perda do UUID de um trecho legado. A [reconferência final](reviews/T-007.2-final-review.md) **aprova tecnicamente `45f6b2dbda3a602c0bd7b1c661d1a652391afd6c`** da branch `gemini/t-007-2-organization`. Em PostgreSQL real, A preservou o UUID e o contexto após a duplicação para C com conteúdo já presente em B. A busca retornou um resultado por coleção, sem nova cópia física em C. A exclusão nas ordens A/B/C e C/A/B preservou os vínculos restantes e expurgou o último. O teste falhou com 404 ao executar a duplicação antiga e passou com a atual.
+
+Passaram o E2E de materiais e os [cinco jobs da CI](https://github.com/gjbaltieri/lab/actions/runs/53164345028). Aguardar autorização de Gustavo para integrar na main e iniciar a T-008.
