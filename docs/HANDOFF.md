@@ -629,3 +629,9 @@ Implementação da **T-007.2 — Organização de materiais (menu `⋮`, renomea
 **Pedir ajustes em `cd1f184`.** O [parecer independente](reviews/T-007.2-independent-review.md) registra quatro bloqueantes. O Chrome manteve conteúdo privado após 404 ao renomear. A duplicação copiou o histórico e os arquivos, inclusive uma versão anterior quando a atual falhou. Reenvios simultâneos criaram duas cópias e a movimentação aceitou hashes repetidos. A biblioteca adicionou metadado incompatível com o esquema fechado v1.
 
 Passaram os E2E HTTP e Chrome e os [cinco jobs da CI](https://github.com/gjbaltieri/lab/actions/runs/53057579100). Algumas asserções exigem comportamentos contrários às decisões aprovadas. O parecer inclui as reproduções, os ajustes de interface, extensão e documentação e os critérios de reconferência. Manter T-007.2 em IN_REVIEW até correções do Antigravity e nova revisão. Sem merge ou início da T-008.
+
+## 01/01/2027 — T-007.2 — Reconferência do Codex
+
+**Pedir ajustes em `180f30eea3971890af69c98e0df3a1e9c13e112e`.** A [reconferência](reviews/T-007.2-recheck-180f30e.md) complementa o [parecer anterior](reviews/T-007.2-independent-review.md). O fluxo visual após 404, a cópia exclusiva da atual READY, a concorrência entre duplicações e o expurgo normal nas duas ordens passaram localmente. Dois bloqueantes foram reproduzidos em PostgreSQL. Após o expurgo, repetir a renomeação com a mesma chave devolveu nome e termos privados. Ao intercalar a promoção de um legado com a limpeza periódica, o arquivo foi apagado com dois vínculos ativos e ambos os downloads retornaram 404.
+
+A [CI do commit](https://github.com/gjbaltieri/lab/actions/runs/53092242827) teve 4/5 aprovações. O integration-compose falhou na leitura de status durante a preparação da cota em materials.py:346. Os E2E locais de materiais e Chrome passaram. Restaurar os cenários de teste indicados no parecer e solicitar nova reconferência. Manter IN_REVIEW, sem merge ou início da T-008.
